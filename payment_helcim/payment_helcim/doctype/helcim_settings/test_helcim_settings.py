@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Helcim Settings + client tests. The webhook vector is the published Svix example (Helcim webhooks
+use the same "id.timestamp.body" HMAC-SHA256 scheme with a base64 secret). The live initialize /
+confirm / refund path is exercised against a Helcim test account (the go-live gate), not mocked."""
+
+import hashlib
+import json
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from payment_helcim import helcim_client
+from payment_helcim.api import payable_request
+from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import unwrap_event
+
+SVIX_SECRET = "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+SVIX_ID = "msg_p5jXN8AQM9LWM0D4loKWxJek"
+SVIX_TIMESTAMP = "1614265330"
+SVIX_BODY = '{"test": 2432232314}'
+SVIX_SIGNATURE = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+GATEWAY = "_Test Helcim"
+
+
+class TestHelcimClient(FrappeTestCase):
+	def test_webhook_signature_vector(self):
+		self.assertTrue(
+			helcim_client.is_valid_webhook(SVIX_SECRET, SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, SVIX_SIGNATURE)
+		)
+		# any one of several space-separated signatures may match (key rotation)
+		self.assertTrue(
+			helcim_client.is_valid_webhook(
+				SVIX_SECRET, SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, "v1,AAAA " + SVIX_SIGNATURE
+			)
+		)
+
+	def test_webhook_signature_rejects_mismatch(self):
+		for args in (
+			(SVIX_SECRET, SVIX_ID, "1614265331", SVIX_BODY, SVIX_SIGNATURE),
+			(SVIX_SECRET, "msg_other", SVIX_TIMESTAMP, SVIX_BODY, SVIX_SIGNATURE),
+			(SVIX_SECRET, SVIX_ID, SVIX_TIMESTAMP, '{"test": 2432232315}', SVIX_SIGNATURE),
+			("b3RoZXItc2VjcmV0", SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, SVIX_SIGNATURE),
+			(SVIX_SECRET, SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, None),
+			("", SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, SVIX_SIGNATURE),
+		):
+			self.assertFalse(helcim_client.is_valid_webhook(*args))
+
+	def test_response_hash_matches_helcim_recipe(self):
+		data = {
+			"transactionId": "20163175",
+			"status": "APPROVED",
+			"amount": "25.50",
+			"currency": "CAD",
+			"cardHolderName": "Zoë Example",
+		}
+		expected = hashlib.sha256(
+			(json.dumps(data, separators=(",", ":"), ensure_ascii=True) + "secret").encode()
+		).hexdigest()
+		self.assertEqual(helcim_client.response_hash(data, "secret"), expected)
+		self.assertIn("\\u00eb", json.dumps(data, separators=(",", ":"), ensure_ascii=True))
+		self.assertTrue(helcim_client.is_valid_response(data, expected, "secret"))
+
+	def test_response_hash_rejects_tampering(self):
+		data = {"transactionId": "1", "status": "APPROVED", "amount": "25.50", "currency": "CAD"}
+		good = helcim_client.response_hash(data, "secret")
+		self.assertFalse(helcim_client.is_valid_response({**data, "amount": "0.01"}, good, "secret"))
+		self.assertFalse(helcim_client.is_valid_response(data, good, "other-secret"))
+		self.assertFalse(helcim_client.is_valid_response(data, None, "secret"))
+		self.assertFalse(helcim_client.is_valid_response(None, good, "secret"))
+
+	def test_unwrap_event_shapes(self):
+		inner = {"transactionId": "1", "status": "APPROVED"}
+		for message in ({"data": inner, "hash": "h"}, {"data": {"data": inner, "hash": "h"}}):
+			self.assertEqual(unwrap_event(json.dumps(message)), (inner, "h"))
+			self.assertEqual(unwrap_event(message), (inner, "h"))
+		self.assertEqual(unwrap_event("[]"), (None, None))
+
+	def test_money_and_bodies(self):
+		self.assertEqual(helcim_client.money("10.005"), 10.01)
+		self.assertEqual(
+			helcim_client.initialize_body("25.5", "cad"),
+			{"paymentType": "purchase", "amount": 25.5, "currency": "CAD"},
+		)
+		self.assertEqual(
+			helcim_client.refund_body("20163175", "25.50", "203.0.113.5"),
+			{"originalTransactionId": 20163175, "amount": 25.5, "ipAddress": "203.0.113.5"},
+		)
+		with self.assertRaises(ValueError):
+			helcim_client.money(0)
+
+	def test_idempotency_key_length(self):
+		key = helcim_client.idempotency_key("refund", "20163175", "25.50")
+		self.assertTrue(25 <= len(key) <= 36)
+		self.assertEqual(key, helcim_client.idempotency_key("refund", "20163175", "25.50"))
+
+
+class TestHelcimSettings(FrappeTestCase):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Helcim Settings", GATEWAY):
+			frappe.get_doc(
+				{"doctype": "Helcim Settings", "gateway_name": GATEWAY, "api_token": "test-token"}
+			).insert()
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_save_registers_payment_gateway(self):
+		self.assertEqual(
+			frappe.db.get_value(
+				"Payment Gateway", "Helcim-" + GATEWAY, ["gateway_settings", "gateway_controller"]
+			),
+			("Helcim Settings", GATEWAY),
+		)
+
+	def test_payment_url_targets_checkout_page(self):
+		url = frappe.get_doc("Helcim Settings", GATEWAY).get_payment_url(
+			reference_doctype="Payment Request", reference_docname="ACC-PRQ-1"
+		)
+		self.assertIn("/helcim_checkout?", url)
+		self.assertIn("reference_docname=ACC-PRQ-1", url)
+
+	def test_currency_validation(self):
+		settings = frappe.get_doc("Helcim Settings", GATEWAY)
+		settings.validate_transaction_currency("CAD")
+		settings.validate_transaction_currency("USD")
+		with self.assertRaises(frappe.ValidationError):
+			settings.validate_transaction_currency("EUR")
+
+	def test_api_token_is_stored_encrypted(self):
+		self.assertNotEqual(frappe.db.get_value("Helcim Settings", GATEWAY, "api_token"), "test-token")
+		self.assertEqual(frappe.get_doc("Helcim Settings", GATEWAY).get_password("api_token"), "test-token")
+
+	def test_confirm_without_session_is_rejected(self):
+		request = frappe._dict(name="ACC-PRQ-NONE", grand_total=10, currency="CAD")
+		self.assertIsNone(frappe.get_doc("Helcim Settings", GATEWAY).confirm(request, "unknown-token", "{}"))
+
+	def test_missing_payment_request_is_404(self):
+		with self.assertRaises(frappe.DoesNotExistError):
+			payable_request("ACC-PRQ-DOES-NOT-EXIST")

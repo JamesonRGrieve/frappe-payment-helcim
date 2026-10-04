@@ -1,0 +1,69 @@
+{
+ "actions": [],
+ "autoname": "field:gateway_name",
+ "creation": "2026-10-04 16:45:00.000000",
+ "description": "One Helcim account as a Frappe Payment Gateway \"Helcim-<gateway name>\". Use a Helcim test (sandbox) account until the go-live gate. Secrets are written here by the deploy pipeline from OpenBao, never by hand.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "gateway_name",
+  "credentials_section",
+  "api_token",
+  "webhook_section",
+  "webhook_verifier_token"
+ ],
+ "fields": [
+  {
+   "fieldname": "gateway_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Gateway Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "credentials_section",
+   "fieldtype": "Section Break",
+   "label": "Credentials"
+  },
+  {
+   "description": "Helcim API access token (needs General: read, Transaction Processing: positive + negative transactions).",
+   "fieldname": "api_token",
+   "fieldtype": "Password",
+   "label": "API Token",
+   "reqd": 1
+  },
+  {
+   "fieldname": "webhook_section",
+   "fieldtype": "Section Break",
+   "label": "Webhook"
+  },
+  {
+   "description": "Verifier token from Helcim's webhook settings (base64). Webhook URL: https://<host>/api/method/payment_helcim.api.webhook?gateway=<gateway name>",
+   "fieldname": "webhook_verifier_token",
+   "fieldtype": "Password",
+   "label": "Webhook Verifier Token"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-10-04 16:45:00.000000",
+ "modified_by": "Administrator",
+ "module": "Payment Helcim",
+ "name": "Helcim Settings",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

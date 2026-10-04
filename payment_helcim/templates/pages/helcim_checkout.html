@@ -1,0 +1,56 @@
+{% extends "templates/web.html" %}
+{# SPDX-License-Identifier: AGPL-3.0-or-later #}
+
+{% block title %}{{ _("Pay") }} {{ amount }}{% endblock %}
+
+{% block page_content %}
+<main class="helcim-checkout" style="max-width:32rem;margin:2rem auto">
+	<h1 style="font-size:1.5rem">{{ title }}</h1>
+	{% if description %}<p>{{ description }}</p>{% endif %}
+	<p><strong>{{ _("Amount") }}:</strong> {{ amount }}</p>
+	<p id="payment-status" role="status" aria-live="polite" style="min-height:1.5rem"></p>
+	<button id="pay-button" type="button" class="btn btn-primary">{{ _("Pay") }} {{ amount }}</button>
+</main>
+<script src="{{ pay_js_url }}"></script>
+<script>
+(() => {
+	const statusEl = document.getElementById("payment-status");
+	const button = document.getElementById("pay-button");
+	const paymentRequest = {{ payment_request | tojson }};
+	const say = (message) => { statusEl.textContent = message; };
+	let checkoutToken = null;
+
+	window.addEventListener("message", (event) => {
+		if (!checkoutToken || !event.data || event.data.eventName !== "helcim-pay-js-" + checkoutToken) return;
+		if (event.data.eventStatus === "SUCCESS") {
+			say({{ _("Confirming your payment…") | tojson }});
+			frappe.call({
+				method: "payment_helcim.api.confirm_payment",
+				args: { payment_request: paymentRequest, checkout_token: checkoutToken,
+						event_message: typeof event.data.eventMessage === "string"
+							? event.data.eventMessage : JSON.stringify(event.data.eventMessage) },
+				freeze: true,
+				callback: (r) => { window.location.href = "/" + r.message.redirect_to.replace(/^\//, ""); },
+				error: () => say({{ _("We could not confirm the payment. Please contact us before trying again.") | tojson }}),
+			});
+		} else if (event.data.eventStatus === "ABORTED") {
+			say({{ _("The payment was declined. You have not been charged.") | tojson }});
+			button.disabled = false;
+		} else if (event.data.eventStatus === "HIDE") {
+			button.disabled = false;
+		}
+	});
+
+	button.addEventListener("click", () => {
+		button.disabled = true;
+		say({{ _("Opening secure payment…") | tojson }});
+		frappe.call({
+			method: "payment_helcim.api.start_checkout",
+			args: { payment_request: paymentRequest },
+			callback: (r) => { checkoutToken = r.message.checkout_token; say(""); window.appendHelcimPayIframe(checkoutToken); },
+			error: () => { say({{ _("Card payments are unavailable right now. Please try again later.") | tojson }}); button.disabled = false; },
+		});
+	});
+})();
+</script>
+{% endblock %}
