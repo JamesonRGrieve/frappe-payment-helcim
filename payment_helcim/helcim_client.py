@@ -16,6 +16,10 @@ PAY_JS_URL = "https://secure.helcim.app/helcim-pay/services/start.js"
 REQUEST_TIMEOUT_SECONDS = 30
 IDEMPOTENCY_KEY_LENGTH = 32  # Helcim accepts 25-36 characters
 APPROVED = "APPROVED"
+PURCHASE = "purchase"
+PREAUTH = "preauth"
+# frappe-auction holds: Helcim captures a preauthorisation within 7 days of it; a day is left for settling.
+HOLD_DAYS = 6
 
 
 class HelcimError(Exception):
@@ -39,8 +43,8 @@ def idempotency_key(*parts):
 	return hashlib.sha256("\x1f".join(str(p) for p in parts).encode()).hexdigest()[:IDEMPOTENCY_KEY_LENGTH]
 
 
-def initialize_body(amount, currency):
-	return {"paymentType": "purchase", "amount": money(amount), "currency": currency.upper()}
+def initialize_body(amount, currency, payment_type=PURCHASE):
+	return {"paymentType": payment_type, "amount": money(amount), "currency": currency.upper()}
 
 
 def response_hash(data, secret_token):
@@ -71,6 +75,16 @@ def is_valid_webhook(verifier_token, webhook_id, timestamp, raw_body, signature_
 	return any(hmac.compare_digest(expected, candidate) for candidate in candidates)
 
 
+def capture_body(transaction_id, amount, ip_address):
+	"""Capture of a preauthorisation, for at most its amount (devdocs.helcim.com reference "capture")."""
+	return {"preAuthTransactionId": int(transaction_id), "amount": money(amount), "ipAddress": ip_address}
+
+
+def reverse_body(transaction_id, ip_address):
+	"""Reversal of an uncaptured transaction (devdocs.helcim.com reference "reverse")."""
+	return {"cardTransactionId": int(transaction_id), "ipAddress": ip_address}
+
+
 def refund_body(transaction_id, amount, ip_address):
 	return {"originalTransactionId": int(transaction_id), "amount": money(amount), "ipAddress": ip_address}
 
@@ -88,9 +102,31 @@ def _request(method, api_token, path, body=None, idempotency=None):
 	return data
 
 
-def initialize(api_token, amount, currency):
+def initialize(api_token, amount, currency, payment_type=PURCHASE):
 	"""Start a HelcimPay.js session → {"checkoutToken", "secretToken"} (valid 60 minutes)."""
-	return _request("POST", api_token, "/helcim-pay/initialize", initialize_body(amount, currency))
+	return _request(
+		"POST", api_token, "/helcim-pay/initialize", initialize_body(amount, currency, payment_type)
+	)
+
+
+def capture(api_token, transaction_id, amount, ip_address):
+	return _request(
+		"POST",
+		api_token,
+		"/payment/capture",
+		capture_body(transaction_id, amount, ip_address),
+		idempotency=idempotency_key("capture", transaction_id, amount),
+	)
+
+
+def reverse(api_token, transaction_id, ip_address):
+	return _request(
+		"POST",
+		api_token,
+		"/payment/reverse",
+		reverse_body(transaction_id, ip_address),
+		idempotency=idempotency_key("reverse", transaction_id),
+	)
 
 
 def card_transaction(api_token, transaction_id):

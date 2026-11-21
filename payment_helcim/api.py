@@ -138,3 +138,24 @@ def refund(payment_request):
 		"Info", f"Refund transaction {result.get('transactionId')}: {result.get('status')}"
 	)
 	return {"refund_transaction_id": result.get("transactionId"), "status": result.get("status")}
+
+
+@frappe.whitelist(methods=["POST"])
+def start_hold(request):
+	"""A HelcimPay.js preauthorisation checkout token for frappe-auction hold request ``request``."""
+	from payment_helcim import holds
+
+	try:
+		token = holds.session(request, frappe.session.user)
+	except (helcim_client.HelcimError, OSError):
+		frappe.log_error(title="Helcim hold initialisation failed", message=frappe.get_traceback())
+		frappe.throw(_("Card authorisation is unavailable right now. Please try again later."))
+	return {"checkout_token": token}
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm_hold(request, checkout_token, event_message):
+	"""Verify the modal's SUCCESS response for hold request ``request`` and tell the auction."""
+	from payment_helcim import holds
+
+	return holds.confirm(request, checkout_token, event_message, frappe.session.user)

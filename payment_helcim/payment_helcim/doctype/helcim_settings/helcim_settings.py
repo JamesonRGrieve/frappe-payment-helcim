@@ -136,5 +136,24 @@ class HelcimSettings(Document):
 		frappe.cache.delete_value(SESSION_CACHE_PREFIX + checkout_token)
 		return data
 
+	# frappe-auction's hold contract (Authorize at Bid); see payment_helcim.holds.
+	max_hold_days = helcim_client.HOLD_DAYS
+
+	def get_hold_url(self, **request):
+		from payment_helcim import holds
+
+		return holds.start(self, **request)
+
+	def release_hold(self, hold_reference):
+		from payment_helcim import holds
+
+		holds.release(self, hold_reference)
+
+	def capture_hold(self, hold_reference, amount, currency):
+		from payment_helcim import holds
+
+		self.validate_transaction_currency(currency)
+		return holds.capture(self, hold_reference, amount)
+
 	def refund(self, transaction_id, amount, ip_address):
 		return helcim_client.refund(self.get_password("api_token"), transaction_id, amount, ip_address)

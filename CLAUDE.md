@@ -16,10 +16,26 @@ duplicated thinly rather than extracted into a third repo.
 5. Webhook `cardTransaction`: signature = base64(HMAC-SHA256(base64decode(verifier token), "id.timestamp.body")) vs the `webhook-signature` entries. It settles only a transaction already recorded by a confirmed checkout; others are logged as "Unmatched Helcim transaction".
    HelcimPay's `invoiceNumber` links an existing Helcim invoice, so the PR name is not sent to Helcim. Revisit the matching against the test account.
 
+## Auction holds (frappe-auction's Authorize at Bid)
+
+`Helcim Settings` implements frappe-auction's hold contract (`max_hold_days`, `get_hold_url`, `release_hold`,
+`capture_hold`; see frappe-auction's `auction/holds.py`).
+
+1. `get_hold_url(**request)` records an Integration Request (service `Helcim Hold`, Queued) with the amount,
+   currency, payer, the document it is for and the callbacks; returns `/helcim_hold?request=<IR>`.
+2. The page (payer only) → `api.start_hold` → HelcimPay.js initialize with `paymentType: "preauth"` for the
+   **request's** amount; the secret token is cached as for checkout.
+3. On SUCCESS → `api.confirm_hold` → `holds.confirm`: hash, `APPROVED`, `type == preauth`, amount and currency must
+   match the request. Then IR Authorized and `on_authorized(docname, transactionId)`; otherwise IR Failed and
+   `on_failed(docname, reason)`.
+4. `capture_hold` → `POST /v2/payment/capture` `{preAuthTransactionId, amount, ipAddress}` (at most the preauth);
+   `release_hold` → `POST /v2/payment/reverse` `{cardTransactionId, ipAddress}`. Both carry an idempotency key.
+   Helcim captures a preauth within 7 days; `HOLD_DAYS` is 6.
+
 ## Rules
 
 - Secrets only in `Helcim Settings` Password fields, written by the pipeline from OpenBao.
-- Go-live gate: a test-account payment + refund round-trip end to end (webshop checkout and an invoice payment link) before any store or invoice flow is enabled.
+- Go-live gate: a test-account payment + refund round-trip end to end (webshop checkout and an invoice payment link) before any store or invoice flow is enabled; and before any auction uses Helcim holds, a preauth captured for less, one reversed, and what Helcim returns in a preauth's HelcimPay.js SUCCESS data (the `type` field is assumed from the Payment API's response schema).
 
 ## Testing
 
