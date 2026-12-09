@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Gates every push and pull request: format, lint, the recorded Helcim exchanges,
+# then the app's tests on a real ERPNext site at prod-frappe's frappe/erpnext/payments commits (tools/ci.sh builds
+# the bench inside one container: the runners have no service containers). Never deploys; prod installs come from
+# NetBox intent through the pipeline.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: small
+    container:
+      # frappe/erpnext:v16.62.0, prod-frappe's erpnext release (tools/ci.sh pins frappe and payments to prod's
+      # commits). A digest is pulled only from the runner's pre-pull list (SOP CI Runners → Gotchas).
+      image: docker.io/frappe/erpnext@sha256:9126e46a87c021049d1a2db50c4725e22318861806fa02b8a9efc0567e37abf6
+      options: --user 0
+    timeout-minutes: 60
+    steps:
+      - name: Install git and node
+        run: |
+          echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends git nodejs >/dev/null
+      - uses: https://code.forgejo.org/actions/checkout@v4
+      - name: Lint, fixtures and bench tests
+        run: bash tools/ci.sh
