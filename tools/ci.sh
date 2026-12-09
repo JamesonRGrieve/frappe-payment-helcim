@@ -14,7 +14,8 @@
 #   6. tests: every unit and integration test, with branch coverage of the app's code. The gate fails unless tests
 #      ran, every `def test_…` in the tree is in the JUnit report, and coverage is 100% (a line may be excluded
 #      only with `# pragma: no cover` and the reason beside it);
-#   7. uninstall: the app comes off the site and leaves none of its doctypes behind (it adds no custom fields).
+#   7. uninstall: the app comes off the site and leaves none of its doctypes, no Custom Field tagged with its
+#      module and none named with its helcim_ prefix (it adds no custom fields today).
 # Nothing calls Helcim: helcim_client.transport is the only HTTP seam and the tests replace it. Shape from
 # frappe-payment-square's tools/ci.sh (after frappe-new-home-warranty 9a868d3), for the Frappe App Testing Standard.
 #
@@ -71,6 +72,17 @@ site_count() {
 	out="$(as_frappe "bench --site $SITE execute frappe.db.count --kwargs \"$1\"")" || { echo COUNT_FAILED; return; }
 	out="$(printf '%s\n' "$out" | tail -1)"
 	echo "${out:-0}"
+}
+
+# Custom Fields whose fieldname starts with the app's prefix, counted exactly. A LIKE filter can't do this: in
+# `helcim_%` the `_` is a wildcard, so a short prefix also counts other apps' fields (frappe-new-home-warranty
+# f1348bd: supplier_incentives' `sup_%` matched `supplier…` fields). The names come back as JSON and are matched
+# literally.
+prefixed_fields() {
+	local out
+	out="$(as_frappe "bench --site $SITE execute frappe.get_all --kwargs \"{'doctype': 'Custom Field', 'pluck': 'fieldname', 'limit_page_length': 0}\"")" || { echo COUNT_FAILED; return; }
+	# grep finds nothing on a clean site and exits 1; under pipefail that would end the gate, so `|| true`.
+	{ printf '%s\n' "$out" | grep -oE "\"$1[A-Za-z0-9_]*\"" || true; } | wc -l
 }
 # One value from the site's database, printed alone; a failed or empty answer prints VALUE_FAILED.
 site_value() {
@@ -185,10 +197,12 @@ fi
 step uninstall
 if [ "$rc" = 0 ]; then
 	as_frappe "bench --site $SITE uninstall-app $APP --yes --no-backup >/dev/null"
+	left_fields="$(prefixed_fields helcim_)"
+	left_module_fields="$(site_count "{'dt': 'Custom Field', 'filters': {'module': '$MODULE'}}")"
 	left_doctypes="$(site_count "{'dt': 'DocType', 'filters': {'module': '$MODULE'}}")"
-	left_fields="$(site_count "{'dt': 'Custom Field', 'filters': {'module': '$MODULE'}}")"
-	echo "after uninstall: $left_doctypes doctypes, $left_fields custom fields"
-	[ "$left_fields" = 0 ] && [ "$left_doctypes" = 0 ] || { echo "UNINSTALL_LEFT_BEHIND"; rc=7; }
+	echo "after uninstall: $left_fields helcim_ fields, $left_module_fields module fields, $left_doctypes doctypes"
+	[ "$left_fields" = 0 ] && [ "$left_module_fields" = 0 ] && [ "$left_doctypes" = 0 ] ||
+		{ echo "UNINSTALL_LEFT_BEHIND"; rc=7; }
 fi
 
 echo "== RESULT rc=$rc tests_defined=${#DEFINED_TESTS[@]} $(date -u +%T)"
