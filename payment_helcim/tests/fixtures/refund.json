@@ -1,6 +1,6 @@
 {
  "description": "A 30.00 USD purchase refunded in full.",
- "source": "https://devdocs.helcim.com/reference/refund.md, checked 2026-12-09",
+ "source": "tools/helcim_api/refund.json, pinned in tools/helcim_api/pins.json",
  "exchanges": [
   {
    "method": "POST",

@@ -4,8 +4,9 @@
 # The whole gate in ONE throwaway container: the Forgejo workflow runs it on every push and pull request
 # (.forgejo/workflows/ci.yml), and tools/runner-ci.sh runs the same script in a podman container on a build runner
 # while iterating. Runs as root inside the official ERPNext image the workflow pins. Steps, each stopping the gate:
-#   1. lint: ruff format --check and ruff check (pyproject.toml's settings), and the recorded Helcim exchanges
-#      in step with tools/gen_fixtures.py (Helcim publishes no API definition to validate them against);
+#   1. lint: ruff format --check and ruff check (pyproject.toml's settings), every recorded Helcim request and
+#      response validated against Helcim's API definitions pinned in tools/helcim_api (tools.validate_fixtures),
+#      and the recordings in step with tools/gen_fixtures.py;
 #   2. services: MariaDB and Redis inside the container (the runners have no service containers);
 #   3. apps: frappe and erpnext at prod's commits, payments at prod's commit, this checkout;
 #   4. install: a fresh site with erpnext, payments and this app;
@@ -84,6 +85,7 @@ python3 -m venv /tmp/lint
 /tmp/lint/bin/pip install --quiet "ruff==$RUFF_VERSION"
 (cd "$ROOT" && /tmp/lint/bin/ruff format --check . && /tmp/lint/bin/ruff check .)
 # -m from the checkout, not -I: -I implies -P (Python 3.11+), which drops the checkout from sys.path.
+(cd "$ROOT" && /tmp/lint/bin/python -m tools.validate_fixtures)
 (cd "$ROOT" && /tmp/lint/bin/python -m tools.gen_fixtures --check)
 
 step services

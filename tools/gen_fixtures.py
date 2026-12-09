@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Writes the recorded Helcim exchanges the tests replay (payment_helcim/tests/fixtures/*.json).
 
-Helcim publishes no downloadable API definition, so nothing here is validated against a schema. Each exchange
-follows the reference page named in its fixture's ``source`` (devdocs.helcim.com, read 2026-12-09): request
-bodies use the documented fields, and responses use only fields from the page's "Payment Response" schema, or
-``{"errors": [...]}`` for its "Failed" response. The pages give no example values and no status code for a
-failure, so the values and the 400 are this file's choices. Until the test-account run, two things are
-unverified: the ``type`` Helcim reports on a capture and on a refund, and the HTTP status of a failure.
+Each fixture's ``source`` names the Helcim API definition it is validated against (tools.validate_fixtures):
+the OpenAPI definition embedded in a devdocs.helcim.com reference page, extracted and pinned by sha256 in
+tools/helcim_api. The definitions give no example values and no status code for a failure (only a ``default``
+response, ``{"errors": [...]}``), so the values and the 400 are this file's choices. Until the test-account
+run, two things are unverified: the ``type`` Helcim reports on a capture and on a refund, and the HTTP status
+of a failure.
 
 usage: python3 -m tools.gen_fixtures [--check]"""
 
@@ -15,8 +15,6 @@ import sys
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "payment_helcim" / "tests" / "fixtures"
-REFERENCE = "https://devdocs.helcim.com/reference/"
-CHECKED = "2026-12-09"
 SERVER_IP = "127.0.0.1"
 FIXTURES = {}
 
@@ -25,7 +23,7 @@ def write(name, description, page, exchanges):
 	"""Records fixture ``name``; ``main`` writes (or, with --check, compares) them all."""
 	fixture = {
 		"description": description,
-		"source": f"{REFERENCE}{page}, checked {CHECKED}",
+		"source": f"tools/helcim_api/{page}.json, pinned in tools/helcim_api/pins.json",
 		"exchanges": exchanges,
 	}
 	FIXTURES[f"{name}.json"] = json.dumps(fixture, indent=1) + "\n"
@@ -67,19 +65,19 @@ def initialize(kind, amount, currency, token, secret):
 write(
 	"initialize_purchase",
 	"A HelcimPay.js purchase session for a 30.00 USD Payment Request.",
-	"checkout-init.md",
+	"checkout-init",
 	[initialize("purchase", 30.0, "USD", "checkout-token-pr", "secret-token-pr")],
 )
 write(
 	"initialize_preauth",
 	"A HelcimPay.js preauthorisation session for a 50.00 CAD auction hold.",
-	"checkout-init.md",
+	"checkout-init",
 	[initialize("preauth", 50.0, "CAD", "checkout-token-hold", "secret-token-hold")],
 )
 write(
 	"initialize_refused",
 	"Helcim refuses to start a session (an account not set up for the currency, say).",
-	"checkout-init.md",
+	"checkout-init",
 	[
 		{
 			**initialize("purchase", 30.0, "USD", "", ""),
@@ -91,7 +89,7 @@ write(
 write(
 	"capture",
 	"A 50.00 CAD preauthorisation captured for 41.00.",
-	"capture.md",
+	"capture",
 	[
 		{
 			"method": "POST",
@@ -104,7 +102,7 @@ write(
 write(
 	"reverse",
 	"An uncaptured preauthorisation reversed.",
-	"reverse.md",
+	"reverse",
 	[
 		{
 			"method": "POST",
@@ -117,7 +115,7 @@ write(
 write(
 	"refund",
 	"A 30.00 USD purchase refunded in full.",
-	"refund.md",
+	"refund",
 	[
 		{
 			"method": "POST",
@@ -130,7 +128,7 @@ write(
 write(
 	"card_transaction",
 	"A card transaction looked up by its id.",
-	"getcardtransaction.md",
+	"getcardtransaction",
 	[
 		{
 			"method": "GET",

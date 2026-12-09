@@ -1,6 +1,6 @@
 {
  "description": "A card transaction looked up by its id.",
- "source": "https://devdocs.helcim.com/reference/getcardtransaction.md, checked 2026-12-09",
+ "source": "tools/helcim_api/getcardtransaction.json, pinned in tools/helcim_api/pins.json",
  "exchanges": [
   {
    "method": "GET",

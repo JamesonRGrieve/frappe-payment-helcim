@@ -1,6 +1,6 @@
 {
  "description": "A 50.00 CAD preauthorisation captured for 41.00.",
- "source": "https://devdocs.helcim.com/reference/capture.md, checked 2026-12-09",
+ "source": "tools/helcim_api/capture.json, pinned in tools/helcim_api/pins.json",
  "exchanges": [
   {
    "method": "POST",

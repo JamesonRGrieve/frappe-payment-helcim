@@ -1,6 +1,6 @@
 {
  "description": "An uncaptured preauthorisation reversed.",
- "source": "https://devdocs.helcim.com/reference/reverse.md, checked 2026-12-09",
+ "source": "tools/helcim_api/reverse.json, pinned in tools/helcim_api/pins.json",
  "exchanges": [
   {
    "method": "POST",

@@ -1,6 +1,6 @@
 {
  "description": "Helcim refuses to start a session (an account not set up for the currency, say).",
- "source": "https://devdocs.helcim.com/reference/checkout-init.md, checked 2026-12-09",
+ "source": "tools/helcim_api/checkout-init.json, pinned in tools/helcim_api/pins.json",
  "exchanges": [
   {
    "method": "POST",

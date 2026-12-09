@@ -1,0 +1,453 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "description": "This API covers publicly accessible merchant actions",
+  "version": "2.0.0",
+  "title": "HelcimPay.js"
+ },
+ "servers": [
+  {
+   "url": "https://api.helcim.com/v2/"
+  }
+ ],
+ "paths": {
+  "/helcim-pay/initialize": {
+   "post": {
+    "tags": [
+     "Helcim Pay"
+    ],
+    "summary": "Creates a HelcimPay.js Checkout Session",
+    "operationId": "checkout-init",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HelcimPayInitializeRequest"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "in": "header",
+      "name": "api-token",
+      "description": "API Access Token",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "checkoutToken": {
+           "type": "string",
+           "description": "The checkout token is used to initialize Helcim Pay"
+          },
+          "secretToken": {
+           "type": "string",
+           "description": "The secret token is used to validate the transaction response"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "errors": {
+           "type": "array",
+           "description": "List of errors",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "CustomStyling": {
+    "title": "Custom Styling",
+    "type": "object",
+    "description": "Applies custom styling to the Helcim Pay instance.",
+    "properties": {
+     "appearance": {
+      "type": "string",
+      "example": "light",
+      "description": "Specifies the appearance of Helcim Pay.\n* `dark` - Renders Helcim Pay in dark mode\n* `light` - Renders Helcim Pay in light mode\n* `system` - Renders Helcim Pay based on the client's system theme\n\nThe default appearance is `light`.\n"
+     },
+     "brandColor": {
+      "type": "string",
+      "example": "815AF0",
+      "description": "A hex code which defines the brand color that Helcim Pay is rendered with.\n\nThe default color is `815AF0`.\n"
+     },
+     "cornerRadius": {
+      "type": "string",
+      "example": "rounded",
+      "description": "Controls how corners are rendered on Helcim Pay.\n* `pill`\n* `rectangular` \n* `rounded`\n\nThe default corner radius is `rounded`.\n"
+     },
+     "ctaButtonText": {
+      "type": "string",
+      "example": "pay",
+      "description": "Overrides the text of the payment button.\n* `book`\n* `buy`\n* `checkout` \n* `donate`\n* `order` \n* `pay`\n* `subscribe`\n\nThe button text will always display \"Save\" for verify transactions.\n\nThe default button text is `pay`.\n"
+     }
+    }
+   },
+   "Address": {
+    "title": "Address",
+    "type": "object",
+    "required": [
+     "name",
+     "street1",
+     "postalCode"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "example": "John Smith/Helcim",
+      "description": "Contact Name or Business Name"
+     },
+     "street1": {
+      "type": "string",
+      "example": "123 Street"
+     },
+     "street2": {
+      "type": "string"
+     },
+     "city": {
+      "type": "string",
+      "example": "Calgary"
+     },
+     "province": {
+      "type": "string",
+      "example": "AB",
+      "description": "2 letter abbreviation of the province (AB, BC, CA). Required field if country is CAN or USA."
+     },
+     "country": {
+      "type": "string",
+      "example": "CAN",
+      "description": "3-letter abbreviation of the country (CAN, USA)"
+     },
+     "postalCode": {
+      "type": "string",
+      "example": "H0H0H0"
+     },
+     "phone": {
+      "type": "string",
+      "example": 1234567890,
+      "description": "10 to 15 digits phone number."
+     },
+     "email": {
+      "type": "string",
+      "example": "john@example.com"
+     }
+    }
+   },
+   "CustomerRequest": {
+    "title": "Customer Request",
+    "type": "object",
+    "description": "This is used to create a new customer based on the given information.",
+    "required": [
+     "contactName"
+    ],
+    "properties": {
+     "customerCode": {
+      "type": "string",
+      "example": "CST1000",
+      "description": "The unique customer code. If blank, it will be automatically generated."
+     },
+     "contactName": {
+      "type": "string",
+      "example": "John Smith",
+      "description": "The primary contact name (full name) of the customer."
+     },
+     "businessName": {
+      "type": "string",
+      "example": "Best Company",
+      "description": "The business name of the customer. There must be either a contact name or business name present."
+     },
+     "cellPhone": {
+      "type": "string",
+      "example": "123-456-7890",
+      "description": "The cell phone number of the customer."
+     },
+     "billingAddress": {
+      "$ref": "#/components/schemas/Address"
+     },
+     "shippingAddress": {
+      "$ref": "#/components/schemas/Address"
+     }
+    }
+   },
+   "LineItem": {
+    "title": "Line Item",
+    "type": "object",
+    "required": [
+     "description",
+     "quantity",
+     "price",
+     "total"
+    ],
+    "properties": {
+     "sku": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string",
+      "description": "The description of the item or product."
+     },
+     "quantity": {
+      "type": "number",
+      "example": 0,
+      "description": "Quantity of the item."
+     },
+     "price": {
+      "type": "number",
+      "example": 0,
+      "description": "Unit price of the item."
+     },
+     "total": {
+      "type": "number",
+      "example": 0,
+      "description": "Total amount based on quantity and price of the item."
+     },
+     "taxAmount": {
+      "type": "number",
+      "example": 0,
+      "description": "Tax amount on the item."
+     },
+     "discountAmount": {
+      "type": "number",
+      "example": 0,
+      "description": "Discount amount on the item."
+     }
+    }
+   },
+   "InvoiceRequest": {
+    "title": "Invoice Request",
+    "type": "object",
+    "description": "This is used to create a new invoice based on the given information.",
+    "required": [
+     "contactName",
+     "lineItems"
+    ],
+    "properties": {
+     "invoiceNumber": {
+      "type": "string",
+      "example": "INV1000",
+      "description": "The unique invoice number. If blank, it will be automatically generated."
+     },
+     "tipAmount": {
+      "type": "number",
+      "example": 0
+     },
+     "depositAmount": {
+      "type": "number",
+      "example": 0
+     },
+     "notes": {
+      "type": "string",
+      "description": "The content that would be displayed under comment section of the invoice."
+     },
+     "shipping": {
+      "type": "object",
+      "required": [
+       "amount",
+       "details",
+       "address"
+      ],
+      "properties": {
+       "amount": {
+        "type": "number",
+        "example": 0
+       },
+       "details": {
+        "type": "string",
+        "example": "Standard Shipping"
+       },
+       "address": {
+        "$ref": "#/components/schemas/Address"
+       }
+      }
+     },
+     "pickup": {
+      "type": "object",
+      "required": [
+       "date"
+      ],
+      "properties": {
+       "date": {
+        "type": "string",
+        "description": "The date for the pickup."
+       },
+       "name": {
+        "type": "string",
+        "example": "John Smith",
+        "description": "The name of the person who would pickup the item."
+       }
+      }
+     },
+     "tax": {
+      "type": "object",
+      "required": [
+       "amount",
+       "details"
+      ],
+      "properties": {
+       "amount": {
+        "type": "number",
+        "example": 1.25
+       },
+       "details": {
+        "type": "string",
+        "example": "GST"
+       }
+      }
+     },
+     "discount": {
+      "type": "object",
+      "required": [
+       "amount",
+       "details"
+      ],
+      "properties": {
+       "amount": {
+        "type": "number",
+        "example": 5.25
+       },
+       "details": {
+        "type": "string",
+        "example": "Spring Sale"
+       }
+      }
+     },
+     "lineItems": {
+      "type": "array",
+      "description": "Array of invoice items.",
+      "items": {
+       "$ref": "#/components/schemas/LineItem"
+      }
+     }
+    }
+   },
+   "HelcimPayInitializeRequest": {
+    "title": "Helcim Pay Initialize",
+    "type": "object",
+    "required": [
+     "paymentType",
+     "amount",
+     "currency"
+    ],
+    "properties": {
+     "paymentType": {
+      "type": "string",
+      "example": "purchase",
+      "description": "Payment Type. Valid payment types are purchase | preauth | verify"
+     },
+     "amount": {
+      "type": "number",
+      "example": 100,
+      "description": "The amount of the transaction to be processed."
+     },
+     "currency": {
+      "type": "string",
+      "example": "CAD",
+      "description": "Currency abbreviation. CAD | USD"
+     },
+     "customerCode": {
+      "type": "string",
+      "example": "CST1000",
+      "description": "This is the code of an existing customer in Helcim associated with this checkout."
+     },
+     "invoiceNumber": {
+      "type": "string",
+      "example": "INV1000",
+      "description": "This is the number of an existing invoice in Helcim associated with this checkout."
+     },
+     "paymentMethod": {
+      "type": "string",
+      "example": "cc-ach",
+      "description": "This is the payment method (credit card, ACH) that customer can use to pay the amount. cc | ach | cc-ach"
+     },
+     "allowPartial": {
+      "type": "number",
+      "example": 1,
+      "description": "This is used to determine whether the partial payment UI will be displayed to the customer."
+     },
+     "hasConvenienceFee": {
+      "type": "number",
+      "example": 1,
+      "description": "This is used to apply the convenience fee rate to credit card transaction should customer chooses this payment method."
+     },
+     "taxAmount": {
+      "type": "number",
+      "example": 3.67,
+      "description": "This is used to enable level 2 processing lower rates. The value should be the dollar amount of the tax to 2 decimal places."
+     },
+     "hideExistingPaymentDetails": {
+      "type": "number",
+      "example": 1,
+      "description": "This is used to hide the existing payment information of the customer."
+     },
+     "setAsDefaultPaymentMethod": {
+      "type": "number",
+      "example": 1,
+      "description": "This is used to set the payment method of the transaction to default for that customer."
+     },
+     "terminalId": {
+      "type": "number",
+      "example": 1,
+      "description": "This is used to process the card transaction on the specified terminal."
+     },
+     "confirmationScreen": {
+      "type": "boolean",
+      "example": true,
+      "description": "This is used to display transaction information such as the amount paid and invoice number to the user after a successful transaction.\n\nIf `true`, a confirmation screen will be displayed after a successful transaction.\n\nIf `false`, no confirmation screen will be displayed.\n"
+     },
+     "digitalWallet": {
+      "type": "string",
+      "example": "{\"google-pay\": 1}",
+      "description": "This is used to enable digital wallets as payment methods, currently Google Pay is available.\n\nIf a given digital wallet is set to `1` it will be enabled, if it is set to `0` it will not be enabled.\n\nBy default, no digital wallets are enabled.\n"
+     },
+     "displayContactFields": {
+      "type": "number",
+      "example": 1,
+      "description": "This is used to add phone and email input fields to the modal, allowing customers to provide additional billing information. \n\nSet the value to `1` to enable these fields, or `0` to keep them disabled. \n\nNote that the contact fields cannot be used in combination with a customer code. \n\nBy default, display contact fields are disabled.\n"
+     },
+     "language": {
+      "type": "string",
+      "example": "en",
+      "description": "Used to set the language of the modal. Valid values are 'en' | 'fr'."
+     },
+     "customStyling": {
+      "$ref": "#/components/schemas/CustomStyling"
+     },
+     "customerRequest": {
+      "$ref": "#/components/schemas/CustomerRequest"
+     },
+     "invoiceRequest": {
+      "$ref": "#/components/schemas/InvoiceRequest"
+     }
+    }
+   }
+  }
+ }
+}

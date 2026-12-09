@@ -1,0 +1,32 @@
+{
+ "checkout-init": {
+  "url": "https://devdocs.helcim.com/reference/checkout-init.md",
+  "page_sha256": "3faa6c9acfd2c63321f1d4a665ae256b23eeedde1ac5a5f1c3b0e975d6afcb86",
+  "definition_sha256": "0424b0674900995acf6efbc3e959e2ae93b7abdbb2510e8acae4c597ebdb26ba",
+  "checked": "2026-12-09"
+ },
+ "capture": {
+  "url": "https://devdocs.helcim.com/reference/capture.md",
+  "page_sha256": "fbe4107d94e1dd78a86a96a25ed015372b70e5f0025ef1b0fd7256429a2f218b",
+  "definition_sha256": "365c358127548917b2c72f4258c9ef38820de24e520f3e7081f1d4938ee70af0",
+  "checked": "2026-12-09"
+ },
+ "reverse": {
+  "url": "https://devdocs.helcim.com/reference/reverse.md",
+  "page_sha256": "824d27f5972407e378fe3eb88959ba8cc8471999d9904a026425a4baa9ad40f1",
+  "definition_sha256": "430c8472f4f421acf7315b236e81de7c1b09f8ca8ecc3632c504bb96d6e9088a",
+  "checked": "2026-12-09"
+ },
+ "refund": {
+  "url": "https://devdocs.helcim.com/reference/refund.md",
+  "page_sha256": "d21dcdb3ba4b99317e3e11279140f3d3f90b012d183ab93c7fcdf813be65114c",
+  "definition_sha256": "6f3ed271efa8782c3e1ded33e3cc0d34d51ea44ca3cf9a0b370f0e93cc303c01",
+  "checked": "2026-12-09"
+ },
+ "getcardtransaction": {
+  "url": "https://devdocs.helcim.com/reference/getcardtransaction.md",
+  "page_sha256": "3532b89b2af3bc7820cde74247dc86e40f9b0062e1eefae3380a7cc604fff385",
+  "definition_sha256": "00eb137eb543cf6ff129f7848c7c533ca64786436d4474b5db7fe3bf7ab2cfa1",
+  "checked": "2026-12-09"
+ }
+}
