@@ -1,0 +1,19 @@
+{
+ "description": "A HelcimPay.js preauthorisation session for a 50.00 CAD auction hold.",
+ "source": "https://devdocs.helcim.com/reference/checkout-init.md, checked 2026-12-09",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/helcim-pay/initialize",
+   "request": {
+    "paymentType": "preauth",
+    "amount": 50.0,
+    "currency": "CAD"
+   },
+   "response": {
+    "checkoutToken": "checkout-token-hold",
+    "secretToken": "secret-token-hold"
+   }
+  }
+ ]
+}

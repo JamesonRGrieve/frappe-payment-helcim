@@ -39,4 +39,6 @@ duplicated thinly rather than extracted into a third repo.
 
 ## Testing
 
-`bench --site <site> run-tests --app payment_helcim`. These are unit tests plus DocType tests on the real test DB; the initialize/confirm/refund path is proven against a Helcim test account, not mocked.
+`bench --site <site> run-tests --app payment_helcim`: unit tests plus checkout and hold tests on the real ERPNext test DB, with Helcim replaced by `tests/replay.py` serving `tests/fixtures/*.json` through `helcim_client.transport` (the only HTTP call). The fixtures are written by `python3 -m tools.gen_fixtures`; lint fails if a committed one is out of step with it. Helcim publishes no downloadable API definition, so each fixture names the devdocs.helcim.com reference page it follows and the date it was checked; nothing validates them against a schema. The gate is `tools/ci.sh` (SOP 37934: 100% line and branch coverage), run by `.forgejo/workflows/ci.yml` and, while iterating, by `tools/runner-ci.sh` on a build runner. Never on the desktop.
+
+UNVERIFIED until the test-account run: the `type` Helcim reports on a capture and a refund, and the HTTP status of a failed call (the reference documents only the `{"errors": [...]}` body).

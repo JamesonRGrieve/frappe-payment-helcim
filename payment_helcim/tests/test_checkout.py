@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Checkout on the real ERPNext test DB, with Helcim replaced by recorded exchanges (tests/replay.py): a session
+started for the Payment Request's own amount, the modal's SUCCESS response checked before the request is settled
+(approved, declined, tampered, a session that isn't this request's), requests that can't be paid, a guest
+settled where the reference's hook leaves the request unpaid, Helcim's signed webhook, the manager's refund,
+the card-transaction lookup, and the checkout page."""
+
+import json
+from unittest import mock
+
+import frappe
+from erpnext.tests.utils import ERPNextTestSuite
+from frappe.utils import fmt_money
+
+from payment_helcim import api, helcim_client
+from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import SESSION_CACHE_PREFIX
+from payment_helcim.templates.pages import helcim_checkout as checkout_page
+from payment_helcim.tests import helpers
+from payment_helcim.tests.replay import Replay, unreachable
+
+GATEWAY = "_Test Helcim Checkout"
+COMPANY = "_Test Company 1"
+BANK = "_Test Bank USD - _TC1"
+EMAIL = "buyer@example.com"
+TOKEN = "checkout-token-pr"
+SECRET = "secret-token-pr"
+# A base64 verifier token, as Helcim issues them.
+VERIFIER = "dGVzdC13ZWJob29rLXZlcmlmaWVyLXRva2Vu"
+
+
+def success(amount="30.00", currency="USD", status="APPROVED", transaction_id="20163190", secret=SECRET):
+	"""The modal's SUCCESS eventMessage, hashed as Helcim hashes it."""
+	data = {
+		"transactionId": transaction_id,
+		"type": "purchase",
+		"status": status,
+		"amount": amount,
+		"currency": currency,
+	}
+	return json.dumps({"data": data, "hash": helcim_client.response_hash(data, secret)})
+
+
+class TestCheckout(ERPNextTestSuite):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		helpers.ensure_settings(GATEWAY, api_token="test-token", webhook_verifier_token=VERIFIER)
+		gateway = "Helcim-" + GATEWAY
+		self.account = frappe.db.get_value("Payment Gateway Account", {"payment_gateway": gateway})
+		if not self.account:
+			self.account = (
+				frappe.get_doc(
+					{
+						"doctype": "Payment Gateway Account",
+						"payment_gateway": gateway,
+						"company": COMPANY,
+						"payment_account": BANK,
+						"currency": "USD",
+					}
+				)
+				.insert()
+				.name
+			)
+		self.request = self.payment_request()
+		self.replay = None
+
+	def tearDown(self):
+		helcim_client.transport = helcim_client.requests.request
+		frappe.cache.delete_value(SESSION_CACHE_PREFIX + TOKEN)
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def payment_request(self):
+		from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		order = make_sales_order(
+			company=COMPANY,
+			warehouse="Stores - _TC1",
+			customer="_Test Customer",
+			currency="USD",
+			item_code="_Test Item",
+			qty=1,
+			rate=30,
+		)
+		request = make_payment_request(
+			dt="Sales Order",
+			dn=order.name,
+			payment_gateway_account=self.account,
+			recipient_id=EMAIL,
+			submit_doc=1,
+			return_doc=1,
+			mute_email=1,
+		)
+		self.assertEqual((request.grand_total, request.currency), (30, "USD"))
+		return request
+
+	def helcim(self, *fixtures):
+		self.replay = Replay.of(*fixtures)
+		helcim_client.transport = self.replay
+		return self.replay
+
+	def status(self):
+		return frappe.db.get_value("Payment Request", self.request.name, "status")
+
+	def paid_to(self):
+		names = frappe.get_all(
+			"Payment Entry Reference",
+			filters={"payment_request": self.request.name, "docstatus": 1},
+			pluck="parent",
+		)
+		fields = ["paid_to", "paid_amount"]
+		return sorted(frappe.db.get_value("Payment Entry", name, fields) for name in set(names))
+
+	def checkout_log(self):
+		return frappe.get_all(
+			"Integration Request",
+			filters={"reference_docname": self.request.name, "integration_request_service": "Helcim"},
+			fields=["status", "output"],
+			order_by="creation desc",
+		)
+
+	def started(self):
+		self.helcim("initialize_purchase")
+		self.assertEqual(api.start_checkout(self.request.name), {"checkout_token": TOKEN})
+		self.replay.assert_done()
+
+	def test_a_session_is_started_for_the_requests_own_amount(self):
+		self.started()
+		self.assertEqual(
+			frappe.cache.get_value(SESSION_CACHE_PREFIX + TOKEN),
+			{"payment_request": self.request.name, "secret": SECRET},
+		)
+		self.assertEqual([log.status for log in self.checkout_log()], ["Queued"])
+
+	def test_a_session_helcim_refuses_tells_the_payer_to_try_later(self):
+		self.helcim("initialize_refused")
+		with self.assertRaises(frappe.ValidationError):
+			api.start_checkout(self.request.name)
+		self.replay.assert_done()
+		self.assertTrue(frappe.db.exists("Error Log", {"method": "Helcim checkout initialisation failed"}))
+
+	def test_a_session_that_never_reaches_helcim_tells_the_payer_to_try_later(self):
+		helcim_client.transport = unreachable
+		with self.assertRaises(frappe.ValidationError):
+			api.start_checkout(self.request.name)
+
+	def test_an_approved_payment_settles_the_request(self):
+		self.started()
+		result = api.confirm_payment(self.request.name, TOKEN, success())
+		self.assertEqual(
+			result, {"redirect_to": f"payment-success?doctype=Payment%20Request&docname={self.request.name}"}
+		)
+		self.assertEqual(self.status(), "Paid")
+		self.assertEqual(self.paid_to(), [(BANK, 30)])
+		[log] = self.checkout_log()
+		self.assertEqual((log.status, json.loads(log.output)["transaction_id"]), ("Completed", "20163190"))
+		self.assertIsNone(frappe.cache.get_value(SESSION_CACHE_PREFIX + TOKEN))
+
+	def test_a_declined_or_altered_payment_settles_nothing(self):
+		for wrong in (
+			success(status="DECLINED"),
+			success(amount="0.01"),
+			success(currency="CAD"),
+			success(secret="another-secret"),
+		):
+			self.started()
+			result = api.confirm_payment(self.request.name, TOKEN, wrong)
+			self.assertEqual(result, {"redirect_to": api.FAILED_PAGE})
+			self.assertEqual(self.status(), "Requested")
+			self.assertEqual(self.checkout_log()[0].status, "Failed")
+		self.assertTrue(frappe.db.exists("Error Log", {"method": "Helcim response rejected"}))
+
+	def test_another_requests_session_settles_nothing(self):
+		session = {"payment_request": "ACC-PRQ-OTHER", "secret": SECRET}
+		frappe.cache.set_value(SESSION_CACHE_PREFIX + TOKEN, session)
+		result = api.confirm_payment(self.request.name, TOKEN, success())
+		self.assertEqual(result, {"redirect_to": api.FAILED_PAGE})
+		self.assertEqual(self.status(), "Requested")
+
+	def test_a_session_with_no_recorded_attempt_still_settles(self):
+		# The cache outlived its Integration Request (a restore, say): the payment is still checked and settled.
+		session = {"payment_request": self.request.name, "secret": SECRET}
+		frappe.cache.set_value(SESSION_CACHE_PREFIX + TOKEN, session)
+		api.confirm_payment(self.request.name, TOKEN, success())
+		self.assertEqual(self.status(), "Paid")
+		self.assertEqual(self.checkout_log(), [])
+
+	def test_a_request_for_another_gateway_is_refused(self):
+		frappe.db.set_value("Payment Request", self.request.name, "payment_gateway", "Stripe-Other")
+		with self.assertRaises(frappe.ValidationError):
+			api.start_checkout(self.request.name)
+
+	def test_a_paid_request_is_not_paid_twice(self):
+		self.started()
+		api.confirm_payment(self.request.name, TOKEN, success())
+		with self.assertRaises(frappe.ValidationError):
+			api.start_checkout(self.request.name)
+
+	def test_a_guest_is_settled_when_the_hook_leaves_the_request_unpaid(self):
+		# ERPNext's own Payment Request may have no on_payment_authorized hook; the payment is then recorded here,
+		# as Administrator, since a guest paying an emailed link may not create a Payment Entry.
+		request = frappe.get_doc("Payment Request", self.request.name)
+		frappe.set_user("Guest")
+		with mock.patch.object(request, "run_method", return_value=None):
+			self.assertIsNone(api.settle(request))
+		self.assertEqual(frappe.session.user, "Guest")
+		frappe.set_user("Administrator")
+		self.assertEqual(self.status(), "Paid")
+
+	def completed_attempt(self, transaction_id="20163190"):
+		"""A confirmed checkout of the request that recorded ``transaction_id``, its settling still to come."""
+		frappe.get_doc(
+			{
+				"doctype": "Integration Request",
+				"integration_request_service": "Helcim",
+				"status": "Completed",
+				"reference_doctype": "Payment Request",
+				"reference_docname": self.request.name,
+				"output": frappe.as_json({"transaction_id": transaction_id, "status": "APPROVED"}),
+			}
+		).insert(ignore_permissions=True)
+
+	def webhook(self, event, signed=True):
+		helpers.webhook_request(self, json.dumps(event), VERIFIER if signed else None)
+		return api.webhook(GATEWAY)
+
+	def test_the_webhook_refuses_a_bad_signature(self):
+		with self.assertRaises(frappe.PermissionError):
+			self.webhook({"type": "cardTransaction", "id": "20163190"}, signed=False)
+
+	def test_the_webhook_ignores_other_events(self):
+		self.assertEqual(self.webhook({"type": "terminalCancel", "id": "1"}), {"ok": True})
+		self.assertEqual(self.webhook({"type": "cardTransaction"}), {"ok": True})
+
+	def test_the_webhook_settles_a_confirmed_transaction_once(self):
+		self.completed_attempt()
+		self.assertEqual(self.webhook({"type": "cardTransaction", "id": "20163190"}), {"ok": True})
+		self.assertEqual(self.status(), "Paid")
+		self.assertEqual(self.webhook({"type": "cardTransaction", "id": "20163190"}), {"ok": True})
+		self.assertEqual(self.paid_to(), [(BANK, 30)])
+
+	def test_the_webhook_logs_a_transaction_no_checkout_confirmed(self):
+		self.completed_attempt("20163000")
+		self.assertEqual(self.webhook({"type": "cardTransaction", "id": "20163190"}), {"ok": True})
+		self.assertEqual(self.status(), "Requested")
+		self.assertTrue(frappe.db.exists("Error Log", {"method": "Unmatched Helcim transaction"}))
+
+	def test_a_refund_returns_the_transaction_that_paid(self):
+		self.started()
+		api.confirm_payment(self.request.name, TOKEN, success())
+		self.helcim("refund")
+		self.assertEqual(
+			api.refund(self.request.name), {"refund_transaction_id": 20163191, "status": "APPROVED"}
+		)
+		self.replay.assert_done()
+		comments = frappe.get_all("Comment", filters={"comment_type": "Info"}, pluck="content")
+		self.assertIn("Refund transaction 20163191: APPROVED", comments)
+
+	def test_refunding_a_request_helcim_never_paid_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			api.refund(self.request.name)
+
+	def test_only_an_accounts_manager_may_refund(self):
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			api.refund(self.request.name)
+
+	def test_a_card_transaction_is_looked_up_by_its_id(self):
+		self.helcim("card_transaction")
+		result = helcim_client.card_transaction("test-token", "20163190")
+		self.replay.assert_done()
+		self.assertEqual((result["transactionId"], result["status"]), (20163190, "APPROVED"))
+
+	def test_the_checkout_page_shows_the_requests_own_amount(self):
+		context = helpers.page_context(
+			self,
+			checkout_page,
+			reference_doctype="Payment Request",
+			reference_docname=self.request.name,
+			amount="0.01",
+		)
+		self.assertEqual(context.payment_request, self.request.name)
+		self.assertEqual(context.title, COMPANY)
+		self.assertEqual(context.amount, fmt_money(30, currency="USD"))
+		self.assertEqual(context.pay_js_url, helcim_client.PAY_JS_URL)
+
+	def test_an_incomplete_payment_link_goes_to_a_message(self):
+		with self.assertRaises(frappe.Redirect):
+			helpers.page_context(self, checkout_page, reference_docname=self.request.name)
+		self.assertTrue(frappe.local.flags.redirect_location.startswith("/message?id="))

@@ -1,0 +1,35 @@
+{
+ "description": "A 30.00 USD purchase refunded in full.",
+ "source": "https://devdocs.helcim.com/reference/refund.md, checked 2026-12-09",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/payment/refund",
+   "request": {
+    "originalTransactionId": 20163190,
+    "amount": 30.0,
+    "ipAddress": "127.0.0.1"
+   },
+   "response": {
+    "transactionId": 20163191,
+    "cardBatchId": 3101,
+    "dateCreated": "2026-12-09 12:00:00",
+    "status": "APPROVED",
+    "user": "Helcim System",
+    "type": "purchase",
+    "amount": 30.0,
+    "currency": "USD",
+    "avsResponse": "X",
+    "cvvResponse": "M",
+    "cardType": "VI",
+    "approvalCode": "T5E3ST",
+    "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+    "cardNumber": "4242424242",
+    "cardHolderName": "Test Buyer",
+    "customerCode": "CST1000",
+    "invoiceNumber": "",
+    "warning": ""
+   }
+  }
+ ]
+}

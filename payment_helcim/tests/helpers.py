@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What the tests share beyond the Helcim replay: a Helcim Settings to test with, a page's context for a given
+query, and a webhook call as Helcim would sign it."""
+
+import base64
+import hashlib
+import hmac
+
+import frappe
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
+
+
+def ensure_settings(name, **fields):
+	"""Helcim Settings ``name`` (made with ``fields`` the first time)."""
+	if not frappe.db.exists("Helcim Settings", name):
+		frappe.get_doc({"doctype": "Helcim Settings", "gateway_name": name, **fields}).insert()
+	return frappe.get_doc("Helcim Settings", name)
+
+
+def page_context(test, page, **form):
+	"""``page.get_context`` for a request with query ``form``; the request's form, response and redirect are put
+	back afterwards."""
+	saved = frappe.local.form_dict, frappe.local.response, frappe.local.flags.redirect_location
+	frappe.local.form_dict = frappe._dict(form)
+	frappe.local.response = frappe._dict()
+	frappe.local.flags.redirect_location = None
+
+	def restore():
+		frappe.local.form_dict, frappe.local.response, frappe.local.flags.redirect_location = saved
+
+	test.addCleanup(restore)
+	context = frappe._dict()
+	page.get_context(context)
+	return context
+
+
+def signature(verifier_token, webhook_id, timestamp, raw):
+	"""Helcim's webhook signature: base64(HMAC-SHA256(base64decode(verifier token), "id.timestamp.body"))."""
+	key = base64.b64decode(verifier_token)
+	digest = hmac.new(key, f"{webhook_id}.{timestamp}.{raw}".encode(), hashlib.sha256).digest()
+	return base64.b64encode(digest).decode()
+
+
+def webhook_request(test, raw, verifier_token=None):
+	"""Makes the current request Helcim's POST of ``raw``, signed with ``verifier_token``, or with a signature
+	that matches nothing when that is None; the request is put back afterwards."""
+	webhook_id, timestamp = "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W", "1733763600"
+	signed = "bm90LWEtc2lnbmF0dXJl"  # base64 of "not-a-signature"
+	if verifier_token:
+		signed = signature(verifier_token, webhook_id, timestamp, raw)
+	headers = {
+		"webhook-id": webhook_id,
+		"webhook-timestamp": timestamp,
+		"webhook-signature": f"v1,{signed}",
+		"Content-Type": "application/json",
+	}
+	request = Request(EnvironBuilder(method="POST", data=raw, headers=headers).get_environ())
+	saved = getattr(frappe.local, "request", None)
+	frappe.local.request = request
+	test.addCleanup(setattr, frappe.local, "request", saved)

@@ -1,0 +1,35 @@
+{
+ "description": "A 50.00 CAD preauthorisation captured for 41.00.",
+ "source": "https://devdocs.helcim.com/reference/capture.md, checked 2026-12-09",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/payment/capture",
+   "request": {
+    "preAuthTransactionId": 20163175,
+    "amount": 41.0,
+    "ipAddress": "127.0.0.1"
+   },
+   "response": {
+    "transactionId": 20163180,
+    "cardBatchId": 3101,
+    "dateCreated": "2026-12-09 12:00:00",
+    "status": "APPROVED",
+    "user": "Helcim System",
+    "type": "purchase",
+    "amount": 41.0,
+    "currency": "CAD",
+    "avsResponse": "X",
+    "cvvResponse": "M",
+    "cardType": "VI",
+    "approvalCode": "T5E3ST",
+    "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+    "cardNumber": "4242424242",
+    "cardHolderName": "Test Buyer",
+    "customerCode": "CST1000",
+    "invoiceNumber": "",
+    "warning": ""
+   }
+  }
+ ]
+}

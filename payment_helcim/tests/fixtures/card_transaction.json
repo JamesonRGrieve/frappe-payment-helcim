@@ -1,0 +1,31 @@
+{
+ "description": "A card transaction looked up by its id.",
+ "source": "https://devdocs.helcim.com/reference/getcardtransaction.md, checked 2026-12-09",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/card-transactions/20163190",
+   "request": null,
+   "response": {
+    "transactionId": 20163190,
+    "cardBatchId": 3101,
+    "dateCreated": "2026-12-09 12:00:00",
+    "status": "APPROVED",
+    "user": "Helcim System",
+    "type": "purchase",
+    "amount": 30.0,
+    "currency": "USD",
+    "avsResponse": "X",
+    "cvvResponse": "M",
+    "cardType": "VI",
+    "approvalCode": "T5E3ST",
+    "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+    "cardNumber": "4242424242",
+    "cardHolderName": "Test Buyer",
+    "customerCode": "CST1000",
+    "invoiceNumber": "",
+    "warning": ""
+   }
+  }
+ ]
+}

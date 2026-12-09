@@ -1,0 +1,19 @@
+{
+ "description": "A HelcimPay.js purchase session for a 30.00 USD Payment Request.",
+ "source": "https://devdocs.helcim.com/reference/checkout-init.md, checked 2026-12-09",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/helcim-pay/initialize",
+   "request": {
+    "paymentType": "purchase",
+    "amount": 30.0,
+    "currency": "USD"
+   },
+   "response": {
+    "checkoutToken": "checkout-token-pr",
+    "secretToken": "secret-token-pr"
+   }
+  }
+ ]
+}

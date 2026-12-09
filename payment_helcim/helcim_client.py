@@ -89,13 +89,16 @@ def refund_body(transaction_id, amount, ip_address):
 	return {"originalTransactionId": int(transaction_id), "amount": money(amount), "ipAddress": ip_address}
 
 
+# The HTTP transport (``requests.request``'s signature). Tests replace it with a replay of recorded exchanges
+# (tests/replay.py); nothing else may.
+transport = requests.request
+
+
 def _request(method, api_token, path, body=None, idempotency=None):
 	headers = {"api-token": api_token, "accept": "application/json", "content-type": "application/json"}
 	if idempotency:
 		headers["idempotency-key"] = idempotency
-	response = requests.request(
-		method, API_BASE + path, json=body, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS
-	)
+	response = transport(method, API_BASE + path, json=body, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
 	data = response.json() if response.content else {}
 	if response.status_code >= 400 or (isinstance(data, dict) and data.get("errors")):
 		raise HelcimError(f"Helcim {path} failed with HTTP {response.status_code}", data)

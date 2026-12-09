@@ -12,6 +12,8 @@ from frappe.tests.utils import FrappeTestCase
 from payment_helcim import helcim_client
 from payment_helcim.api import payable_request
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import unwrap_event
+from payment_helcim.tests.helpers import ensure_settings
+from payment_helcim.tests.replay import Replay, Response
 
 SVIX_SECRET = "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
 SVIX_ID = "msg_p5jXN8AQM9LWM0D4loKWxJek"
@@ -96,10 +98,7 @@ class TestHelcimClient(FrappeTestCase):
 class TestHelcimSettings(FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		if not frappe.db.exists("Helcim Settings", GATEWAY):
-			frappe.get_doc(
-				{"doctype": "Helcim Settings", "gateway_name": GATEWAY, "api_token": "test-token"}
-			).insert()
+		ensure_settings(GATEWAY, api_token="test-token")
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -137,3 +136,28 @@ class TestHelcimSettings(FrappeTestCase):
 	def test_missing_payment_request_is_404(self):
 		with self.assertRaises(frappe.DoesNotExistError):
 			payable_request("ACC-PRQ-DOES-NOT-EXIST")
+
+	def test_saving_again_keeps_one_payment_gateway(self):
+		frappe.get_doc("Helcim Settings", GATEWAY).save()
+		self.assertEqual(frappe.db.count("Payment Gateway", {"gateway": "Helcim-" + GATEWAY}), 1)
+
+
+class TestHelcimTransport(FrappeTestCase):
+	def tearDown(self):
+		helcim_client.transport = helcim_client.requests.request
+
+	def test_an_error_response_raises_with_helcims_detail(self):
+		replay = Replay.of("initialize_refused")
+		helcim_client.transport = replay
+		with self.assertRaises(helcim_client.HelcimError) as raised:
+			helcim_client.initialize("test-token", 30, "USD")
+		self.assertEqual(raised.exception.detail, {"errors": ["Merchant account cannot process USD"]})
+
+	def test_errors_in_a_success_response_raise(self):
+		helcim_client.transport = lambda *args, **kwargs: Response(200, {"errors": ["Invalid amount"]})
+		with self.assertRaises(helcim_client.HelcimError):
+			helcim_client.initialize("test-token", 30, "USD")
+
+	def test_an_empty_response_is_an_empty_result(self):
+		helcim_client.transport = lambda *args, **kwargs: Response(200, None)
+		self.assertEqual(helcim_client.initialize("test-token", 30, "USD"), {})
