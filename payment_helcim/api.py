@@ -147,7 +147,7 @@ def start_hold(request):
 
 	try:
 		token = holds.session(request, frappe.session.user)
-	except (helcim_client.HelcimError, OSError):
+	except helcim_client.HelcimError, OSError:
 		frappe.log_error(title="Helcim hold initialisation failed", message=frappe.get_traceback())
 		frappe.throw(_("Card authorisation is unavailable right now. Please try again later."))
 	return {"checkout_token": token}
