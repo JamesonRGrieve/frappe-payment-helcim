@@ -43,6 +43,7 @@ class TestHelcimClient(FrappeTestCase):
 			("b3RoZXItc2VjcmV0", SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, SVIX_SIGNATURE),
 			(SVIX_SECRET, SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, None),
 			("", SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, SVIX_SIGNATURE),
+			("abc", SVIX_ID, SVIX_TIMESTAMP, SVIX_BODY, SVIX_SIGNATURE),  # not base64: bad padding
 		):
 			self.assertFalse(helcim_client.is_valid_webhook(*args))
 

@@ -240,8 +240,9 @@ class TestCheckout(ERPNextTestSuite):
 		self.assertEqual(self.paid_to(), [(BANK, 30)])
 
 	def test_the_webhook_logs_a_transaction_no_checkout_confirmed(self):
+		# An id no other test records: confirm_payment commits, so other tests' attempts outlive their rollback.
 		self.completed_attempt("20163000")
-		self.assertEqual(self.webhook({"type": "cardTransaction", "id": "20163190"}), {"ok": True})
+		self.assertEqual(self.webhook({"type": "cardTransaction", "id": "29999999"}), {"ok": True})
 		self.assertEqual(self.status(), "Requested")
 		self.assertTrue(frappe.db.exists("Error Log", {"method": "Unmatched Helcim transaction"}))
 
