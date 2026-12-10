@@ -28,5 +28,11 @@
   "page_sha256": "3532b89b2af3bc7820cde74247dc86e40f9b0062e1eefae3380a7cc604fff385",
   "definition_sha256": "00eb137eb543cf6ff129f7848c7c533ca64786436d4474b5db7fe3bf7ab2cfa1",
   "checked": "2026-12-09"
+ },
+ "connectiontest": {
+  "url": "https://devdocs.helcim.com/reference/connectiontest.md",
+  "page_sha256": "4fac3fbffdc59729108740c07dfe0b03da6179bc64461a1db9270282bec393f1",
+  "definition_sha256": "487ec5fdeb5ff0107e401d0cce54e2d220ad8bf8069fd50a42334e62a86d4db5",
+  "checked": "2026-12-10"
  }
 }

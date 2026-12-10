@@ -224,12 +224,22 @@ class TestCheckout(ERPNextTestSuite):
 		helpers.webhook_request(self, json.dumps(event), VERIFIER if signed else None)
 		return api.webhook(GATEWAY)
 
+	def last_webhook(self):
+		return frappe.db.get_value("Helcim Settings", GATEWAY, ["last_webhook_received", "last_webhook_type"])
+
 	def test_the_webhook_refuses_a_bad_signature(self):
+		frappe.db.set_value("Helcim Settings", GATEWAY, {"last_webhook_received": None, "last_webhook_type": None})
 		with self.assertRaises(frappe.PermissionError):
 			self.webhook({"type": "cardTransaction", "id": "20163190"}, signed=False)
+		self.assertEqual(self.last_webhook(), (None, None))
 
 	def test_the_webhook_ignores_other_events(self):
 		self.assertEqual(self.webhook({"type": "terminalCancel", "id": "1"}), {"ok": True})
+		received, kind = self.last_webhook()
+		self.assertEqual(kind, "terminalCancel")
+		self.assertIsNotNone(received)
+		self.assertEqual(self.webhook({"id": "1"}), {"ok": True})
+		self.assertEqual(self.last_webhook()[1], "")
 		self.assertEqual(self.webhook({"type": "cardTransaction"}), {"ok": True})
 
 	def test_the_webhook_settles_a_confirmed_transaction_once(self):

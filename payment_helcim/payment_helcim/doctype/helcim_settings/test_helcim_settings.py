@@ -8,12 +8,13 @@ import json
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import get_url
 
 from payment_helcim import helcim_client
 from payment_helcim.api import payable_request
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import unwrap_event
 from payment_helcim.tests.helpers import ensure_settings
-from payment_helcim.tests.replay import Replay, Response
+from payment_helcim.tests.replay import Replay, Response, unreachable
 
 SVIX_SECRET = "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
 SVIX_ID = "msg_p5jXN8AQM9LWM0D4loKWxJek"
@@ -102,7 +103,38 @@ class TestHelcimSettings(FrappeTestCase):
 		ensure_settings(GATEWAY, api_token="test-token")
 
 	def tearDown(self):
+		helcim_client.transport = helcim_client.requests.request
 		frappe.db.rollback()
+
+	def test_webhook_url_is_built_from_the_site_and_the_gateway_name(self):
+		settings = frappe.get_doc("Helcim Settings", GATEWAY)
+		expected = get_url("/api/method/payment_helcim.api.webhook?gateway=_Test+Helcim")
+		self.assertEqual(settings.webhook_url, expected)
+		self.assertTrue(expected.startswith(("http://", "https://")))
+		self.assertNotIn(":///", expected)
+		self.assertEqual(settings.as_dict()["webhook_url"], expected)
+
+	def connection(self, transport):
+		helcim_client.transport = transport
+		status = frappe.get_doc("Helcim Settings", GATEWAY).test_connection()
+		stored, tested_on = frappe.db.get_value(
+			"Helcim Settings", GATEWAY, ["connection_status", "connection_tested_on"]
+		)
+		self.assertEqual(stored, status)
+		self.assertIsNotNone(tested_on)
+		return status
+
+	def test_a_connection_test_helcim_answers_is_connected(self):
+		self.assertEqual(self.connection(Replay.of("connection_test")), "Connected")
+
+	def test_a_connection_test_helcim_refuses_is_failed(self):
+		self.assertEqual(
+			self.connection(Replay.of("connection_test_refused")),
+			"Failed: Helcim /connection-test failed with HTTP 400",
+		)
+
+	def test_a_connection_test_that_cannot_reach_helcim_is_failed(self):
+		self.assertEqual(self.connection(unreachable), "Failed: network unreachable")
 
 	def test_save_registers_payment_gateway(self):
 		self.assertEqual(

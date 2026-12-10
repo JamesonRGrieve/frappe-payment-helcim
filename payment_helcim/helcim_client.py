@@ -132,6 +132,11 @@ def reverse(api_token, transaction_id, ip_address):
 	)
 
 
+def connection_test(api_token):
+	"""Helcim's read-only connectivity check: raises HelcimError if the token is refused."""
+	return _request("GET", api_token, "/connection-test")
+
+
 def card_transaction(api_token, transaction_id):
 	return _request("GET", api_token, f"/card-transactions/{int(transaction_id)}")
 

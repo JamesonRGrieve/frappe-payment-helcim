@@ -32,7 +32,7 @@ DEFINITIONS = Path(__file__).resolve().parent / "helcim_api"
 PINS = DEFINITIONS / "pins.json"
 REFERENCE = "https://devdocs.helcim.com/reference/{page}.md"
 # The operations helcim_client calls, by reference page.
-PAGES = ("checkout-init", "capture", "reverse", "refund", "getcardtransaction")
+PAGES = ("checkout-init", "capture", "reverse", "refund", "getcardtransaction", "connectiontest")
 JSON_BLOCK = re.compile(r"```json\n(.*?)\n```", re.S)
 FETCH_TIMEOUT_SECONDS = 60
 # devdocs.helcim.com answers a bare urllib user agent with 403.

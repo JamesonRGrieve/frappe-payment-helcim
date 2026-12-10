@@ -1,0 +1,14 @@
+{
+ "description": "Helcim answers the Settings' connection test (the definition's own 200 example).",
+ "source": "tools/helcim_api/connectiontest.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/connection-test",
+   "request": null,
+   "response": {
+    "message": "Connection Successful"
+   }
+  }
+ ]
+}

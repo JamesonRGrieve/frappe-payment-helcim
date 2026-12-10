@@ -8,6 +8,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils import now_datetime
 
 from payment_helcim import helcim_client
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import GATEWAY_PREFIX, SERVICE_NAME
@@ -86,6 +87,12 @@ def webhook(gateway):
 	):
 		raise frappe.PermissionError
 	event = json.loads(raw)
+	frappe.db.set_value(
+		"Helcim Settings",
+		settings.name,
+		{"last_webhook_received": now_datetime(), "last_webhook_type": str(event.get("type") or "")},
+		update_modified=False,
+	)
 	if event.get("type") != "cardTransaction" or not event.get("id"):
 		return {"ok": True}
 	transaction_id = str(event["id"])

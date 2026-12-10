@@ -12,7 +12,7 @@ import frappe
 from frappe import _
 from frappe.integrations.utils import create_request_log
 from frappe.model.document import Document
-from frappe.utils import call_hook_method, flt, get_url
+from frappe.utils import call_hook_method, flt, get_url, now_datetime
 
 from payment_helcim import helcim_client
 
@@ -54,6 +54,22 @@ class HelcimSettings(Document):
 		gateway = GATEWAY_PREFIX + self.gateway_name
 		create_payment_gateway(gateway, settings="Helcim Settings", controller=self.gateway_name)
 		call_hook_method("payment_gateway_enabled", gateway=gateway)
+
+	@property
+	def webhook_url(self):
+		"""The address to enter in Helcim's webhook settings (a virtual field: built, never stored)."""
+		return get_url(f"/api/method/payment_helcim.api.webhook?{urlencode({'gateway': self.gateway_name})}")
+
+	@frappe.whitelist()
+	def test_connection(self):
+		"""Helcim's read-only connection test with this account's token; the result is kept on the record."""
+		try:
+			helcim_client.connection_test(self.get_password("api_token"))
+			status = "Connected"
+		except (helcim_client.HelcimError, OSError) as error:
+			status = f"Failed: {error}"
+		self.db_set({"connection_status": status, "connection_tested_on": now_datetime()}, update_modified=False)
+		return status
 
 	def validate_transaction_currency(self, currency):
 		if currency not in SUPPORTED_CURRENCIES:

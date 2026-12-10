@@ -10,7 +10,14 @@
   "credentials_section",
   "api_token",
   "webhook_section",
-  "webhook_verifier_token"
+  "webhook_url",
+  "webhook_verifier_token",
+  "status_section",
+  "connection_status",
+  "connection_tested_on",
+  "column_break_status",
+  "last_webhook_received",
+  "last_webhook_type"
  ],
  "fields": [
   {
@@ -39,15 +46,62 @@
    "label": "Webhook"
   },
   {
-   "description": "Verifier token from Helcim's webhook settings (base64). Webhook URL: https://<host>/api/method/payment_helcim.api.webhook?gateway=<gateway name>",
+   "description": "Enter this URL in Helcim's webhook settings. It is built from this site's address and the gateway name.",
+   "fieldname": "webhook_url",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Webhook URL",
+   "read_only": 1
+  },
+  {
+   "description": "Verifier token from Helcim's webhook settings (base64).",
    "fieldname": "webhook_verifier_token",
    "fieldtype": "Password",
    "label": "Webhook Verifier Token"
+  },
+  {
+   "fieldname": "status_section",
+   "fieldtype": "Section Break",
+   "label": "Status"
+  },
+  {
+   "description": "Result of the last Test Connection.",
+   "fieldname": "connection_status",
+   "fieldtype": "Data",
+   "label": "Connection Status",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "connection_tested_on",
+   "fieldtype": "Datetime",
+   "label": "Connection Tested On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "When Helcim last sent a webhook with a valid signature.",
+   "fieldname": "last_webhook_received",
+   "fieldtype": "Datetime",
+   "label": "Last Webhook Received",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_webhook_type",
+   "fieldtype": "Data",
+   "label": "Last Webhook Type",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-04 16:45:00.000000",
+ "modified": "2026-12-10 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payment Helcim",
  "name": "Helcim Settings",

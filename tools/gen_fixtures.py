@@ -138,6 +138,33 @@ write(
 		}
 	],
 )
+write(
+	"connection_test",
+	"Helcim answers the Settings' connection test (the definition's own 200 example).",
+	"connectiontest",
+	[
+		{
+			"method": "GET",
+			"path": "/connection-test",
+			"request": None,
+			"response": {"message": "Connection Successful"},
+		}
+	],
+)
+write(
+	"connection_test_refused",
+	"Helcim refuses the connection test (the definition's own 400 example).",
+	"connectiontest",
+	[
+		{
+			"method": "GET",
+			"path": "/connection-test",
+			"request": None,
+			"status": 400,
+			"response": {"errors": "invalid businessId"},
+		}
+	],
+)
 
 
 def check():

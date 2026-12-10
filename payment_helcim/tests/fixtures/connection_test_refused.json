@@ -1,0 +1,15 @@
+{
+ "description": "Helcim refuses the connection test (the definition's own 400 example).",
+ "source": "tools/helcim_api/connectiontest.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/connection-test",
+   "request": null,
+   "status": 400,
+   "response": {
+    "errors": "invalid businessId"
+   }
+  }
+ ]
+}
