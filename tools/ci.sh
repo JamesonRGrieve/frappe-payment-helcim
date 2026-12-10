@@ -19,7 +19,8 @@
 # minutes with `STEP_TIMEOUT <step>:<command>` (rc 10) and the log names where it stopped.
 # Copied from frappe-payment-moneris's tools/ci.sh (b29b9b5) and extended for the App Map's rule 20.
 #
-# A copy sets only the knobs below (APP, MODULE, PREFIX, SITE, DEPS, RUNTIME_PIP, TEST_PIP, PURE_TESTS) and changes nothing else.
+# A copy sets only the knobs below (APP, MODULE, PREFIX, SITE, DEPS, RUNTIME_PIP, TEST_PIP, PURE_TESTS, SETUP_HOOK,
+# FIXTURE_GEN) and changes nothing else.
 #
 # usage (in the job container, from the checkout): bash tools/ci.sh
 {
@@ -48,6 +49,15 @@ TEST_PIP=()
 # with the site tests' and the floor applies to the combined data (Testing Standard: a pure suite counting through a
 # combined report). Proven in crm_deal_desk 481a06d and three more of Frappe Dealer Sales' apps.
 PURE_TESTS=tests
+# A repo-relative script the gate runs as root twice, or empty for none: `services` once MariaDB and Redis answer, and
+# `site` once the site is installed, each under a time limit, with SITE, BENCH_DIR, DB_PORT and REDIS_PORT in its
+# environment. For test infrastructure only (fake outside services, host names, test settings), never app setup a real
+# install wouldn't do. Proven by idempotent_importer's tools/ci-setup.sh.
+SETUP_HOOK=
+# A repo-relative fixture generator, or empty for none: lint runs `python3 <generator> <dir>`, which must write the
+# fixtures it generates into <dir> under their tracked names; any of them that differs from $APP/fixtures/ fails the
+# gate with FIXTURE_DRIFT (rc 2). The checkout is read-only, so a generator never writes in place here.
+FIXTURE_GEN=
 # --------------------------------------------------------------------------------------------------------------------
 BENCH_DIR=/home/frappe/frappe-bench
 DB_ROOT_PASSWORD=ci-root
@@ -146,6 +156,19 @@ step lint
 limit 300 "ruff venv" bash -c "python3 -m venv /tmp/lint && /tmp/lint/bin/pip install --quiet 'ruff==$RUFF_VERSION'"
 (cd "$ROOT" && tracked '*.py' | xargs -0 /tmp/lint/bin/ruff format --check --no-cache &&
 	tracked '*.py' | xargs -0 /tmp/lint/bin/ruff check --no-cache)
+if [ -n "$FIXTURE_GEN" ]; then
+	rm -rf /tmp/fixtures-gen && mkdir -p /tmp/fixtures-gen
+	limit 120 "fixture generator" python3 "$ROOT/$FIXTURE_GEN" /tmp/fixtures-gen
+	generated=0
+	for fixture in /tmp/fixtures-gen/*; do
+		[ -e "$fixture" ] || continue
+		generated=$((generated + 1))
+		cmp -s "$fixture" "$ROOT/$APP/fixtures/${fixture##*/}" ||
+			{ echo "FIXTURE_DRIFT $APP/fixtures/${fixture##*/} differs from $FIXTURE_GEN's output"; exit 2; }
+	done
+	[ "$generated" -gt 0 ] || { echo "FIXTURE_DRIFT $FIXTURE_GEN wrote nothing into its output directory"; exit 2; }
+	echo "fixtures: $generated generated, all match $APP/fixtures"
+fi
 
 step services
 # The runners have no IPv6 egress, and Debian's mirrors answer AAAA first.
@@ -169,6 +192,12 @@ mysqld_safe >/dev/null 2>&1 &
 # mariadb-admin retries the connection itself until the server answers.
 mariadb-admin --wait="$DB_WAIT_SECONDS" --connect-timeout=2 --silent ping
 mariadb -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('$DB_ROOT_PASSWORD') OR unix_socket; FLUSH PRIVILEGES;"
+setup_hook() {
+	[ -n "$SETUP_HOOK" ] || return 0
+	limit 600 "setup $1" env SITE="$SITE" BENCH_DIR="$BENCH_DIR" DB_PORT="$DB_PORT" REDIS_PORT="$REDIS_PORT" \
+		bash "$ROOT/$SETUP_HOOK" "$1"
+}
+setup_hook services
 
 step apps
 pin_app frappe "$FRAPPE_REF" "$FRAPPE_VERSION"
@@ -232,6 +261,7 @@ for dep_name in "${dep_names[@]}"; do
 done
 frappe_limit 1200 "new-site" "bench new-site $SITE --db-root-password $DB_ROOT_PASSWORD --admin-password ci-admin --mariadb-user-host-login-scope=localhost $install_apps --install-app $APP >/dev/null"
 as_frappe "bench --site $SITE set-config allow_tests true"
+setup_hook site
 
 step migrate
 # Twice: the second run proves the fixtures and patches converge instead of piling up.

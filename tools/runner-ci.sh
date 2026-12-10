@@ -55,7 +55,8 @@ main() {
 	sha="${1:?usage: PORT_BASE=<first granted port> $0 <granted sha> <result dir>}"
 	result="${2:?usage: PORT_BASE=<first granted port> $0 <granted sha> <result dir>}"
 	local port_base="${PORT_BASE:?PORT_BASE is the first port of the granted block}"
-	job="nhw-ci-$$"
+	# The job is named for the app, from ci.sh's APP knob, so concurrent jobs on a runner read apart.
+	job="$(sed -n 's/^APP=//p' "$checkout/tools/ci.sh" | head -n1 | tr _ -)-ci-$$"
 	podman_root="/var/tmp/$job/root"
 	run_root="/var/tmp/$job/run"
 	name="$job-bench"
