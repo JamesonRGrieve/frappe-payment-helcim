@@ -7,12 +7,13 @@
 #   PORT_BASE=<first granted port> systemd-run --user --scope -p MemoryMax=<cap> -p MemorySwapMax=0 nice -n 19 ionice -c3 \
 #     taskset -a -c "$(/var/cache/runner/bin/lane-cores <lane>)" bash tools/runner-ci.sh <granted sha> <result dir>
 #
-# Never pass --unit: the start check accepts only a run-*.scope. The job tests the granted commit, never the working
-# tree: before anything else it exports that commit's tracked files from the checkout's object store (a temporary
-# index, so .gitattributes export-ignore can't drop files the way git archive would), and refuses to start if the SHA
-# isn't a full commit id the checkout has. Edits to the checkout after launch change nothing. The export is mounted
-# read-only and the job works in the container's own /tmp (Bench Gotchas: a container must not run in a read-only
-# mount). The podman root and runroot are per job on local /var/tmp and hold only the job's container layer: the image
+# Never pass --unit: the start check accepts only a run-*.scope. The job tests the granted commit in place, in the
+# app's main checkout over the runner's NFS Source mount, with no export or copy (Git and Commits → No snapshots,
+# qq #107: "In the repo only"). It refuses to start unless the SHA is a full commit id, the checkout's HEAD is that
+# commit and no tracked file differs from it, and it checks the same again at the end: nobody touches the tree until
+# DONE. The checkout is mounted read-only at its own path, ci.sh reads only tracked files and writes nothing there,
+# and the job works in the container's own /tmp (Bench Gotchas: a container must not run in a read-only mount).
+# The podman root and runroot are per job on local /var/tmp and hold only the job's container layer: the image
 # comes read-only from the runner's shared store (CI_IMAGE_STORE, default /var/tmp/ci-images), pulled into it by
 # digest once, under a lock, by whichever job needs it first, so concurrent jobs don't each extract gigabytes.
 # --cgroups=disabled keeps the container inside this job's scope, and the start check stops the job if the container's
@@ -49,17 +50,16 @@ pause_process_outside_scope() {
 
 main() {
 	set -uo pipefail
-	local checkout sha root result job podman_root run_root name image status
+	local checkout sha result job podman_root run_root name image status
 	checkout="${APP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 	sha="${1:?usage: PORT_BASE=<first granted port> $0 <granted sha> <result dir>}"
 	result="${2:?usage: PORT_BASE=<first granted port> $0 <granted sha> <result dir>}"
 	local port_base="${PORT_BASE:?PORT_BASE is the first port of the granted block}"
-	job="helcim-ci-$$"
-	root="/var/tmp/$job/src"
+	job="nhw-ci-$$"
 	podman_root="/var/tmp/$job/root"
 	run_root="/var/tmp/$job/run"
 	name="$job-bench"
-	mkdir -p "$result" "$root" "$podman_root" "$run_root"
+	mkdir -p "$result" "$podman_root" "$run_root"
 	local store="${CI_IMAGE_STORE:-/var/tmp/ci-images}"
 	mkdir -p "$store/root" "$store/run"
 	p() { podman --root "$podman_root" --runroot "$run_root" --storage-opt "overlay.additionalimagestore=$store/root" "$@"; }
@@ -90,17 +90,19 @@ main() {
 	scope="$(cut -d: -f3 /proc/self/cgroup)"
 	set_cleanup 0
 
-	if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]] || [[ "$(git -C "$checkout" rev-parse --verify --quiet "$sha^{commit}")" != "$sha" ]]; then
-		echo "export: $sha is not a full commit id in $checkout" | tee "$result/summary.txt"
+	# The checkout is at the granted commit and no tracked file differs from it. Untracked files don't matter: ci.sh
+	# reads tracked files only.
+	at_granted_commit() {
+		[[ "$sha" =~ ^[0-9a-f]{40}$ ]] && [ "$(git -C "$checkout" rev-parse --verify --quiet HEAD)" = "$sha" ] &&
+			[ -z "$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=no)" ]
+	}
+	if ! at_granted_commit; then
+		echo "checkout: FAIL, $checkout is not clean at $sha (HEAD $(git -C "$checkout" rev-parse --short HEAD))" |
+			tee "$result/summary.txt"
 		return 1
 	fi
-	GIT_INDEX_FILE="/var/tmp/$job/index" git -C "$checkout" read-tree "$sha" &&
-		GIT_INDEX_FILE="/var/tmp/$job/index" git -C "$checkout" checkout-index --all --prefix="$root/" || {
-		echo "export: FAIL" | tee "$result/summary.txt"
-		return 1
-	}
-	echo "export: $sha" | tee "$result/summary.txt"
-	image="$(sed -n 's/^ *image: *//p' "$root/.forgejo/workflows/ci.yml")"
+	echo "checkout: $checkout at $sha" | tee "$result/summary.txt"
+	image="$(git -C "$checkout" show "$sha:.forgejo/workflows/ci.yml" | sed -n 's/^ *image: *//p')"
 
 	local port
 	for port in "$port_base" "$((port_base + 1))"; do
@@ -128,7 +130,7 @@ main() {
 	p image exists "$image" || { echo "image store: $image not visible to the job" | tee -a "$result/summary.txt"; return 1; }
 	echo "image store: $store" | tee -a "$result/summary.txt"
 	p run -d --cgroups=disabled --name "$name" --network=host --user 0 -w /tmp \
-		-v "$root:/src:ro" --entrypoint sleep "$image" infinity >/dev/null || return 1
+		-v "$checkout:$checkout:ro" --entrypoint sleep "$image" infinity >/dev/null || return 1
 
 	# Start check (Build Runner Budget → Rootless Podman): the container's processes are in this job's scope.
 	local pid container_cgroup
@@ -143,14 +145,26 @@ main() {
 		;;
 	esac
 
-	# ci.sh reads the checkout from its own path, so it runs from a writable copy inside the container.
+	# ci.sh finds the checkout from its own path and installs the app's tracked files into the container's bench.
 	p exec -e DB_PORT="$port_base" -e REDIS_PORT="$((port_base + 1))" "$name" \
-		bash -c "cp -a /src /tmp/checkout && bash /tmp/checkout/tools/ci.sh" >"$result/ci.log" 2>&1
+		bash "$checkout/tools/ci.sh" >"$result/ci.log" 2>&1
 	status=$?
-	grep -E "^(== |Ran |OK|FAILED|TOTAL|[A-Z_]+_[A-Z_]+|helcim doctypes|after uninstall|TEST_NOT_RUN)" "$result/ci.log" \
+	if ! at_granted_commit; then
+		echo "TREE_MOVED: $checkout changed during the run; this result proves nothing" | tee -a "$result/ci.log"
+		status=9
+	fi
+	grep -E "^(== |Ran |OK|FAILED|TOTAL|[A-Z_]+_[A-Z_]+|[a-z_]+ state \(|[a-z_]+ fields: |   [0-9]{2}:|after uninstall|TEST_NOT_RUN|TREE_MOVED)" "$result/ci.log" \
 		>>"$result/summary.txt"
 	echo "ci.sh rc=$status" | tee -a "$result/summary.txt"
 	echo "memory peak: $(cat "/sys/fs/cgroup$scope/memory.peak")" | tee -a "$result/summary.txt"
+	# The transient scope is gone once the job ends, so its cap and events go into the result directory now: every
+	# DONE reports the OOM counts from memory.txt.
+	{
+		echo "memory peak: $(cat "/sys/fs/cgroup$scope/memory.peak")"
+		echo "memory max: $(cat "/sys/fs/cgroup$scope/memory.max")"
+		echo "memory swap max: $(cat "/sys/fs/cgroup$scope/memory.swap.max")"
+		echo "memory events: $(paste -sd' ' "/sys/fs/cgroup$scope/memory.events")"
+	} | tee "$result/memory.txt" | tail -3 >>"$result/summary.txt"
 	return "$status"
 }
 # One line, so bash has read all of it before main runs and never reads this file again: the checkout is on an NFS
