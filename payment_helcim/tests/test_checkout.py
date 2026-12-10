@@ -228,7 +228,9 @@ class TestCheckout(ERPNextTestSuite):
 		return frappe.db.get_value("Helcim Settings", GATEWAY, ["last_webhook_received", "last_webhook_type"])
 
 	def test_the_webhook_refuses_a_bad_signature(self):
-		frappe.db.set_value("Helcim Settings", GATEWAY, {"last_webhook_received": None, "last_webhook_type": None})
+		frappe.db.set_value(
+			"Helcim Settings", GATEWAY, {"last_webhook_received": None, "last_webhook_type": None}
+		)
 		with self.assertRaises(frappe.PermissionError):
 			self.webhook({"type": "cardTransaction", "id": "20163190"}, signed=False)
 		self.assertEqual(self.last_webhook(), (None, None))

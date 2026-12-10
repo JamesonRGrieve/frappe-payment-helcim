@@ -68,7 +68,9 @@ class HelcimSettings(Document):
 			status = "Connected"
 		except (helcim_client.HelcimError, OSError) as error:
 			status = f"Failed: {error}"
-		self.db_set({"connection_status": status, "connection_tested_on": now_datetime()}, update_modified=False)
+		self.db_set(
+			{"connection_status": status, "connection_tested_on": now_datetime()}, update_modified=False
+		)
 		return status
 
 	def validate_transaction_currency(self, currency):
