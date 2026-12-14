@@ -9,9 +9,10 @@ from types import ModuleType
 from typing import TYPE_CHECKING, cast
 from unittest import TestCase
 
-import frappe
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
+
+import frappe
 
 if TYPE_CHECKING:
 	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
