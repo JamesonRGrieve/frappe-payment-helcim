@@ -7,7 +7,7 @@ Each hold is an Integration Request (service ``Helcim Hold``) holding what the c
 currency, payer, the document it is for, and the dotted paths to call once Helcim approves or refuses it. The
 HelcimPay.js secret token stays in the cache, as for checkout."""
 
-from typing import TYPE_CHECKING, Any, TypedDict, Unpack
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 
 import frappe
 from frappe import _
@@ -62,13 +62,13 @@ def start(settings: HelcimSettings, **request: Unpack[HoldRequest]) -> str:
 
 def pending(request_name: str, user: str) -> tuple[IntegrationRequest, dict[str, Any], HelcimSettings]:
 	"""The hold request `user` may authorise, its data and its gateway settings."""
-	log = frappe.get_doc("Integration Request", request_name)
+	log = cast("IntegrationRequest", frappe.get_doc("Integration Request", request_name))
 	if log.integration_request_service != SERVICE_NAME:
 		raise frappe.DoesNotExistError
 	data = frappe.parse_json(log.data)
 	if data.get("payer_email") != user:
 		raise frappe.PermissionError
-	return log, data, frappe.get_doc("Helcim Settings", data["gateway_settings"])
+	return log, data, cast("HelcimSettings", frappe.get_doc("Helcim Settings", data["gateway_settings"]))
 
 
 def session(request_name: str, user: str) -> str:

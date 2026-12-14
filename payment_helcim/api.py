@@ -5,7 +5,7 @@ manager-only refund. Settling follows frappe/payments (MIT; see NOTICE): run the
 guests (e.g. a customer paying an emailed invoice link), so an unpaid request is recorded here."""
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import frappe
 from frappe import _
@@ -28,14 +28,14 @@ def payable_request(name: str) -> tuple[PaymentRequest, HelcimSettings]:
 	"""The submitted, unpaid Payment Request ``name`` and its Helcim Settings, or a 404/validation error."""
 	if not frappe.db.exists("Payment Request", name):
 		raise frappe.DoesNotExistError
-	request = frappe.get_doc("Payment Request", name)
+	request = cast("PaymentRequest", frappe.get_doc("Payment Request", name))
 	gateway = request.payment_gateway or ""
 	if request.docstatus != 1 or not gateway.startswith(GATEWAY_PREFIX):
 		frappe.throw(_("This payment request cannot be paid with Helcim."))
 	if request.status not in PAYABLE_STATUSES:
 		frappe.throw(_("This payment request is already {0}.").format(_(request.status)))
 	controller = frappe.db.get_value("Payment Gateway", gateway, "gateway_controller")
-	return request, frappe.get_doc("Helcim Settings", controller)
+	return request, cast("HelcimSettings", frappe.get_doc("Helcim Settings", controller))
 
 
 def settle(request: PaymentRequest) -> str | None:
@@ -56,6 +56,7 @@ def settle(request: PaymentRequest) -> str | None:
 def start_checkout(payment_request: str) -> dict[str, str]:
 	"""A HelcimPay.js checkout token for Payment Request ``payment_request``."""
 	request, settings = payable_request(payment_request)
+	token = ""
 	try:
 		token = settings.start_checkout(request)
 	except helcim_client.HelcimError, OSError:
@@ -82,7 +83,7 @@ def webhook(gateway: str) -> dict[str, bool]:
 	"""Helcim webhook (``?gateway=<gateway name>``), signature-checked. A ``cardTransaction`` event is
 	matched to the Payment Request whose checkout recorded that transaction id; an unmatched one is
 	logged for manual reconciliation rather than guessed at."""
-	settings = frappe.get_doc("Helcim Settings", gateway)
+	settings = cast("HelcimSettings", frappe.get_doc("Helcim Settings", gateway))
 	raw = frappe.request.get_data(as_text=True)
 	if not helcim_client.is_valid_webhook(
 		settings.get_password("webhook_verifier_token", raise_exception=False),
@@ -111,7 +112,7 @@ def webhook(gateway: str) -> dict[str, bool]:
 	):
 		if str(json.loads(log.output or "{}").get("transaction_id")) == transaction_id:
 			if frappe.db.get_value("Payment Request", log.reference_docname, "status") in PAYABLE_STATUSES:
-				settle(frappe.get_doc("Payment Request", log.reference_docname))
+				settle(cast("PaymentRequest", frappe.get_doc("Payment Request", log.reference_docname)))
 				frappe.db.commit()
 			return {"ok": True}
 	frappe.log_error(
@@ -127,7 +128,7 @@ def refund(payment_request: str) -> dict[str, object]:
 	refunds need the transaction's batch closed (same-day: reverse in the Helcim dashboard). The
 	accounting reversal (a return Payment Entry) stays a deliberate manual step in ERPNext."""
 	frappe.only_for(("Accounts Manager", "System Manager"))
-	request = frappe.get_doc("Payment Request", payment_request)
+	request = cast("PaymentRequest", frappe.get_doc("Payment Request", payment_request))
 	log = frappe.get_all(
 		"Integration Request",
 		filters={
@@ -144,7 +145,7 @@ def refund(payment_request: str) -> dict[str, object]:
 	if not transaction_id:
 		frappe.throw(_("No completed Helcim transaction found for {0}.").format(request.name))
 	controller = frappe.db.get_value("Payment Gateway", request.payment_gateway, "gateway_controller")
-	result = frappe.get_doc("Helcim Settings", controller).refund(
+	result = cast("HelcimSettings", frappe.get_doc("Helcim Settings", controller)).refund(
 		transaction_id, request.grand_total, frappe.local.request_ip or "127.0.0.1"
 	)
 	frappe.get_doc("Integration Request", log[0].name).add_comment(
@@ -158,6 +159,7 @@ def start_hold(request: str) -> dict[str, str]:
 	"""A HelcimPay.js preauthorisation checkout token for frappe-auction hold request ``request``."""
 	from payment_helcim import holds
 
+	token = ""
 	try:
 		token = holds.session(request, frappe.session.user)
 	except helcim_client.HelcimError, OSError:

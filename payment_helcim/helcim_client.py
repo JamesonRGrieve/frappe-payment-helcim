@@ -137,7 +137,7 @@ def _request(
 		headers["idempotency-key"] = idempotency
 	response = transport(method, API_BASE + path, json=body, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
 	data: Json = response.json() if response.content else {}
-	if response.status_code >= 400 or (isinstance(data, dict) and data.get("errors")):
+	if response.status_code >= 400 or data.get("errors"):
 		raise HelcimError(f"Helcim {path} failed with HTTP {response.status_code}", data)
 	return data
 

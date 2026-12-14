@@ -6,7 +6,7 @@ settled where the reference's hook leaves the request unpaid, Helcim's signed we
 the card-transaction lookup, and the checkout page."""
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest import mock
 
 import frappe
@@ -71,6 +71,7 @@ class TestCheckout(ERPNextTestSuite):
 				.name
 			)
 		self.request = self.payment_request()
+		self.request_name = str(self.request.name)
 		self.replay = None
 
 	def tearDown(self) -> None:
@@ -110,12 +111,12 @@ class TestCheckout(ERPNextTestSuite):
 		return self.replay
 
 	def status(self) -> str:
-		return frappe.db.get_value("Payment Request", self.request.name, "status")
+		return frappe.db.get_value("Payment Request", self.request_name, "status")
 
 	def paid_to(self) -> list[tuple[str, float]]:
 		names = frappe.get_all(
 			"Payment Entry Reference",
-			filters={"payment_request": self.request.name, "docstatus": 1},
+			filters={"payment_request": self.request_name, "docstatus": 1},
 			pluck="parent",
 		)
 		fields = ["paid_to", "paid_amount"]
@@ -124,41 +125,41 @@ class TestCheckout(ERPNextTestSuite):
 	def checkout_log(self) -> list[frappe._dict]:
 		return frappe.get_all(
 			"Integration Request",
-			filters={"reference_docname": self.request.name, "integration_request_service": "Helcim"},
+			filters={"reference_docname": self.request_name, "integration_request_service": "Helcim"},
 			fields=["status", "output"],
 			order_by="creation desc",
 		)
 
 	def started(self) -> None:
 		self.helcim("initialize_purchase")
-		self.assertEqual(api.start_checkout(self.request.name), {"checkout_token": TOKEN})
+		self.assertEqual(api.start_checkout(self.request_name), {"checkout_token": TOKEN})
 		self.replay.assert_done()
 
 	def test_a_session_is_started_for_the_requests_own_amount(self) -> None:
 		self.started()
 		self.assertEqual(
 			frappe.cache.get_value(SESSION_CACHE_PREFIX + TOKEN),
-			{"payment_request": self.request.name, "secret": SECRET},
+			{"payment_request": self.request_name, "secret": SECRET},
 		)
 		self.assertEqual([log.status for log in self.checkout_log()], ["Queued"])
 
 	def test_a_session_helcim_refuses_tells_the_payer_to_try_later(self) -> None:
 		self.helcim("initialize_refused")
 		with self.assertRaises(frappe.ValidationError):
-			api.start_checkout(self.request.name)
+			api.start_checkout(self.request_name)
 		self.replay.assert_done()
 		self.assertTrue(frappe.db.exists("Error Log", {"method": "Helcim checkout initialisation failed"}))
 
 	def test_a_session_that_never_reaches_helcim_tells_the_payer_to_try_later(self) -> None:
 		helcim_client.transport = unreachable
 		with self.assertRaises(frappe.ValidationError):
-			api.start_checkout(self.request.name)
+			api.start_checkout(self.request_name)
 
 	def test_an_approved_payment_settles_the_request(self) -> None:
 		self.started()
-		result = api.confirm_payment(self.request.name, TOKEN, success())
+		result = api.confirm_payment(self.request_name, TOKEN, success())
 		self.assertEqual(
-			result, {"redirect_to": f"payment-success?doctype=Payment%20Request&docname={self.request.name}"}
+			result, {"redirect_to": f"payment-success?doctype=Payment%20Request&docname={self.request_name}"}
 		)
 		self.assertEqual(self.status(), "Paid")
 		self.assertEqual(self.paid_to(), [(BANK, 30)])
@@ -174,7 +175,7 @@ class TestCheckout(ERPNextTestSuite):
 			success(secret="another-secret"),
 		):
 			self.started()
-			result = api.confirm_payment(self.request.name, TOKEN, wrong)
+			result = api.confirm_payment(self.request_name, TOKEN, wrong)
 			self.assertEqual(result, {"redirect_to": api.FAILED_PAGE})
 			self.assertEqual(self.status(), "Requested")
 			self.assertEqual(self.checkout_log()[0].status, "Failed")
@@ -183,33 +184,33 @@ class TestCheckout(ERPNextTestSuite):
 	def test_another_requests_session_settles_nothing(self) -> None:
 		session = {"payment_request": "ACC-PRQ-OTHER", "secret": SECRET}
 		frappe.cache.set_value(SESSION_CACHE_PREFIX + TOKEN, session)
-		result = api.confirm_payment(self.request.name, TOKEN, success())
+		result = api.confirm_payment(self.request_name, TOKEN, success())
 		self.assertEqual(result, {"redirect_to": api.FAILED_PAGE})
 		self.assertEqual(self.status(), "Requested")
 
 	def test_a_session_with_no_recorded_attempt_still_settles(self) -> None:
 		# The cache outlived its Integration Request (a restore, say): the payment is still checked and settled.
-		session = {"payment_request": self.request.name, "secret": SECRET}
+		session = {"payment_request": self.request_name, "secret": SECRET}
 		frappe.cache.set_value(SESSION_CACHE_PREFIX + TOKEN, session)
-		api.confirm_payment(self.request.name, TOKEN, success())
+		api.confirm_payment(self.request_name, TOKEN, success())
 		self.assertEqual(self.status(), "Paid")
 		self.assertEqual(self.checkout_log(), [])
 
 	def test_a_request_for_another_gateway_is_refused(self) -> None:
-		frappe.db.set_value("Payment Request", self.request.name, "payment_gateway", "Stripe-Other")
+		frappe.db.set_value("Payment Request", self.request_name, "payment_gateway", "Stripe-Other")
 		with self.assertRaises(frappe.ValidationError):
-			api.start_checkout(self.request.name)
+			api.start_checkout(self.request_name)
 
 	def test_a_paid_request_is_not_paid_twice(self) -> None:
 		self.started()
-		api.confirm_payment(self.request.name, TOKEN, success())
+		api.confirm_payment(self.request_name, TOKEN, success())
 		with self.assertRaises(frappe.ValidationError):
-			api.start_checkout(self.request.name)
+			api.start_checkout(self.request_name)
 
 	def test_a_guest_is_settled_when_the_hook_leaves_the_request_unpaid(self) -> None:
 		# ERPNext's own Payment Request may have no on_payment_authorized hook; the payment is then recorded here,
 		# as Administrator, since a guest paying an emailed link may not create a Payment Entry.
-		request = frappe.get_doc("Payment Request", self.request.name)
+		request = cast("PaymentRequest", frappe.get_doc("Payment Request", self.request_name))
 		frappe.set_user("Guest")
 		with mock.patch.object(request, "run_method", return_value=None):
 			self.assertIsNone(api.settle(request))
@@ -225,7 +226,7 @@ class TestCheckout(ERPNextTestSuite):
 				"integration_request_service": "Helcim",
 				"status": "Completed",
 				"reference_doctype": "Payment Request",
-				"reference_docname": self.request.name,
+				"reference_docname": self.request_name,
 				"output": frappe.as_json({"transaction_id": transaction_id, "status": "APPROVED"}),
 			}
 		).insert(ignore_permissions=True)
@@ -270,10 +271,10 @@ class TestCheckout(ERPNextTestSuite):
 
 	def test_a_refund_returns_the_transaction_that_paid(self) -> None:
 		self.started()
-		api.confirm_payment(self.request.name, TOKEN, success())
+		api.confirm_payment(self.request_name, TOKEN, success())
 		self.helcim("refund")
 		self.assertEqual(
-			api.refund(self.request.name), {"refund_transaction_id": 20163191, "status": "APPROVED"}
+			api.refund(self.request_name), {"refund_transaction_id": 20163191, "status": "APPROVED"}
 		)
 		self.replay.assert_done()
 		comments = frappe.get_all("Comment", filters={"comment_type": "Info"}, pluck="content")
@@ -281,12 +282,12 @@ class TestCheckout(ERPNextTestSuite):
 
 	def test_refunding_a_request_helcim_never_paid_is_refused(self) -> None:
 		with self.assertRaises(frappe.ValidationError):
-			api.refund(self.request.name)
+			api.refund(self.request_name)
 
 	def test_only_an_accounts_manager_may_refund(self) -> None:
 		frappe.set_user("Guest")
 		with self.assertRaises(frappe.PermissionError):
-			api.refund(self.request.name)
+			api.refund(self.request_name)
 
 	def test_a_card_transaction_is_looked_up_by_its_id(self) -> None:
 		self.helcim("card_transaction")
@@ -299,15 +300,15 @@ class TestCheckout(ERPNextTestSuite):
 			self,
 			checkout_page,
 			reference_doctype="Payment Request",
-			reference_docname=self.request.name,
+			reference_docname=self.request_name,
 			amount="0.01",
 		)
-		self.assertEqual(context.payment_request, self.request.name)
+		self.assertEqual(context.payment_request, self.request_name)
 		self.assertEqual(context.title, COMPANY)
 		self.assertEqual(context.amount, fmt_money(30, currency="USD"))
 		self.assertEqual(context.pay_js_url, helcim_client.PAY_JS_URL)
 
 	def test_an_incomplete_payment_link_goes_to_a_message(self) -> None:
 		with self.assertRaises(frappe.Redirect):
-			helpers.page_context(self, checkout_page, reference_docname=self.request.name)
+			helpers.page_context(self, checkout_page, reference_docname=self.request_name)
 		self.assertTrue(frappe.local.flags.redirect_location.startswith("/message?id="))

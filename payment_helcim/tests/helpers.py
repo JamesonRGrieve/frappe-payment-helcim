@@ -6,7 +6,7 @@ import base64
 import hashlib
 import hmac
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest import TestCase
 
 import frappe
@@ -21,7 +21,7 @@ def ensure_settings(name: str, **fields: str) -> HelcimSettings:
 	"""Helcim Settings ``name`` (made with ``fields`` the first time)."""
 	if not frappe.db.exists("Helcim Settings", name):
 		frappe.get_doc({"doctype": "Helcim Settings", "gateway_name": name, **fields}).insert()
-	return frappe.get_doc("Helcim Settings", name)
+	return cast("HelcimSettings", frappe.get_doc("Helcim Settings", name))
 
 
 def page_context(test: TestCase, page: ModuleType, **form: str) -> frappe._dict:

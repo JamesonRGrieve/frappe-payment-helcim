@@ -112,7 +112,7 @@ class TestHelcimSettings(FrappeTestCase):
 		frappe.db.rollback()
 
 	def test_webhook_url_is_built_from_the_site_and_the_gateway_name(self) -> None:
-		settings = frappe.get_doc("Helcim Settings", GATEWAY)
+		settings = ensure_settings(GATEWAY)
 		expected = get_url("/api/method/payment_helcim.api.webhook?gateway=_Test+Helcim")
 		self.assertEqual(settings.webhook_url, expected)
 		self.assertTrue(expected.startswith(("http://", "https://")))
@@ -121,7 +121,7 @@ class TestHelcimSettings(FrappeTestCase):
 
 	def connection(self, transport: helcim_client.Transport) -> str:
 		helcim_client.transport = transport
-		status = frappe.get_doc("Helcim Settings", GATEWAY).test_connection()
+		status = ensure_settings(GATEWAY).test_connection()
 		stored, tested_on = frappe.db.get_value(
 			"Helcim Settings", GATEWAY, ["connection_status", "connection_tested_on"]
 		)
@@ -150,14 +150,14 @@ class TestHelcimSettings(FrappeTestCase):
 		)
 
 	def test_payment_url_targets_checkout_page(self) -> None:
-		url = frappe.get_doc("Helcim Settings", GATEWAY).get_payment_url(
+		url = ensure_settings(GATEWAY).get_payment_url(
 			reference_doctype="Payment Request", reference_docname="ACC-PRQ-1"
 		)
 		self.assertIn("/helcim_checkout?", url)
 		self.assertIn("reference_docname=ACC-PRQ-1", url)
 
 	def test_currency_validation(self) -> None:
-		settings = frappe.get_doc("Helcim Settings", GATEWAY)
+		settings = ensure_settings(GATEWAY)
 		settings.validate_transaction_currency("CAD")
 		settings.validate_transaction_currency("USD")
 		with self.assertRaises(frappe.ValidationError):
@@ -165,18 +165,18 @@ class TestHelcimSettings(FrappeTestCase):
 
 	def test_api_token_is_stored_encrypted(self) -> None:
 		self.assertNotEqual(frappe.db.get_value("Helcim Settings", GATEWAY, "api_token"), "test-token")
-		self.assertEqual(frappe.get_doc("Helcim Settings", GATEWAY).get_password("api_token"), "test-token")
+		self.assertEqual(ensure_settings(GATEWAY).get_password("api_token"), "test-token")
 
 	def test_confirm_without_session_is_rejected(self) -> None:
 		request = frappe._dict(name="ACC-PRQ-NONE", grand_total=10, currency="CAD")
-		self.assertIsNone(frappe.get_doc("Helcim Settings", GATEWAY).confirm(request, "unknown-token", "{}"))
+		self.assertIsNone(ensure_settings(GATEWAY).confirm(request, "unknown-token", "{}"))
 
 	def test_missing_payment_request_is_404(self) -> None:
 		with self.assertRaises(frappe.DoesNotExistError):
 			payable_request("ACC-PRQ-DOES-NOT-EXIST")
 
 	def test_saving_again_keeps_one_payment_gateway(self) -> None:
-		frappe.get_doc("Helcim Settings", GATEWAY).save()
+		ensure_settings(GATEWAY).save()
 		self.assertEqual(frappe.db.count("Payment Gateway", {"gateway": "Helcim-" + GATEWAY}), 1)
 
 
