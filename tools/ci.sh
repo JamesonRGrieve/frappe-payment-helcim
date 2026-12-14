@@ -4,19 +4,29 @@
 # The whole gate in ONE throwaway container: the Forgejo workflow runs it on every push and pull request
 # (.forgejo/workflows/ci.yml), and tools/runner-ci.sh runs the same script in a podman container on a build runner
 # while iterating. Runs as root inside the official ERPNext image the workflow pins. Steps, each stopping the gate:
-#   1. lint: ruff format --check and ruff check (pyproject.toml's settings);
+#   1. lint: ruff format --check and ruff check (pyproject.toml's settings), the ratchet's own tests, and its source
+#      scans (suppressions, unlinked TODOs, TODO(dry), doctypes without tests, !important, raw stylesheet colours);
 #   2. services: MariaDB and Redis inside the container (the runners have no service containers);
 #   3. apps: frappe and erpnext at prod's commits, payments at prod's commit, the app's required apps (DEPS) at their
 #      pinned commits, this checkout;
-#   4. install: a fresh site with erpnext, payments, the DEPS and this app;
-#   5. migrate: twice, and the second run must change nothing the app owns (fixtures converge);
-#   6. tests: every unit and integration test, with branch coverage of the app's code. The gate fails unless tests
+#   4. ratchets (fast tier): basedpyright --strict errors (app and tests apart), --verifytypes completeness, vulture
+#      dead code, and the desk .js under tsc --strict --checkJs, type-coverage --strict and Biome against
+#      tools/types/frappe.d.ts, each judged against the tracked .ratchet-baseline.json by tools/ratchet.py: none may
+#      regress (operator, 2026-12-14: the full ratchet regime of the foundry system and the frameworks, full type
+#      coverage). The test count is judged after the tests. A baseline that improved or was never seeded fails the
+#      run at its very end, after everything else has run, with the whole baseline to commit printed;
+#   5. install: a fresh site with erpnext, payments, the DEPS and this app;
+#   6. migrate: twice, and the second run must change nothing the app owns (fixtures converge);
+#   7. tests: every unit and integration test, with branch coverage of the app's code. The gate fails unless tests
 #      ran, every `def test_…` in the tree is in the JUnit report, and coverage is 100% (a line may be excluded
 #      only with `# pragma: no cover` and the reason beside it). Patches and doctype dashboards are outside
 #      coverage, as frappe's own run omits them; each patch module must be imported by its dotted name in a test;
-#   7. uninstall: the app comes off the site and leaves none of its doctypes or prefixed fields behind.
+#   8. uninstall: the app comes off the site and leaves none of its doctypes, prefixed fields or their stored settings values behind.
 # Every slow command runs under a time limit and prints its own timestamped line first, so a stalled run ends in
 # minutes with `STEP_TIMEOUT <step>:<command>` (rc 10) and the log names where it stopped.
+# A limit stops a hang; it is not a speed check. Forgejo's `small` runner has the lowest CPU weight on a busy host, and
+# there new-site took 11.5 to 15 minutes on 2026-12-10 and passed 1200 s on 2026-12-14 (run 14), so each limit is
+# set at about twice the slowest run seen there.
 # Copied from frappe-payment-moneris's tools/ci.sh (b29b9b5) and extended for the App Map's rule 20.
 #
 # A copy sets only the knobs below (APP, MODULE, PREFIX, SITE, DEPS, RUNTIME_PIP, TEST_PIP, PURE_TESTS, SETUP_HOOK,
@@ -66,6 +76,32 @@ PURE_JUNIT="$BENCH_DIR/sites/$APP-pure-junit.xml"
 PYTEST_VERSION=9.2.0
 LOG="$BENCH_DIR/$APP-tests.log"
 RUFF_VERSION=0.17.4
+BASEDPYRIGHT_VERSION=1.40.2
+VULTURE_VERSION=2.16
+VULTURE_MIN_CONFIDENCE=80
+PNPM_VERSION=12.29.0
+# The ratchet's tool outputs and verdicts, and the bench's own Python (3.14) that runs tools/ratchet.py.
+QUALITY=/tmp/quality
+RATCHET="$BENCH_DIR/env/bin/python $ROOT/tools/ratchet.py"
+BASELINE="$ROOT/.ratchet-baseline.json"
+# measure <name> <seconds> <command…>: run a checker under a time limit, saving its output and exit status for
+# tools/ratchet.py to judge. A checker's findings are not the gate's failure; ratchet.py fails the gate on a
+# regression or a tool that crashed. It is limit() with the timestamp line kept out of the saved output, which a
+# parser reads whole (nhw-ratchet-2: the line broke basedpyright's JSON).
+measure() {
+	local name="$1" seconds="$2" status=0
+	shift 2
+	echo "   $(date -u +%T) $STEP:$name"
+	# `|| status=$?` keeps a checker's findings (a non-zero exit) from ending the gate under set -e.
+	timeout -k 15 "$seconds" "$@" > "$QUALITY/$name.out" 2>"$QUALITY/$name.err" || status=$?
+	if [ "$status" = 124 ] || [ "$status" = 137 ]; then
+		echo "STEP_TIMEOUT $STEP:$name after ${seconds}s"
+		echo "== RESULT rc=10 $(date -u +%T)"
+		exit 10
+	fi
+	echo "$status" > "$QUALITY/$name.rc"
+	echo "$name: exit $(cat "$QUALITY/$name.rc"), $(wc -l < "$QUALITY/$name.out") lines"
+}
 # The gate reads the commit's tracked files only, straight from the checkout: on a runner that is the app's main
 # checkout, mounted read-only (Git and Commits → No snapshots), so nothing here writes into it.
 tracked() { git -c safe.directory='*' -C "$ROOT" ls-files -z -- "$@"; }
@@ -75,6 +111,11 @@ DB_WAIT_SECONDS=60
 # runner job's granted port block.
 DB_PORT="${DB_PORT:-3306}"
 REDIS_PORT="${REDIS_PORT:-6379}"
+# The optional desk check (runner-ci.sh sets DESK_PORT for an app with tools/desk-check/; never on Forgejo): how long
+# bench serve may take to listen, and how long the runner's browser may take.
+DESK_PORT="${DESK_PORT:-}"
+DESK_START_SECONDS=120
+DESK_WAIT_SECONDS=900
 
 # prod-frappe's pins, read from NetBox SI 188's instance extensions (frappe ext 269, erpnext ext 270, payments
 # ext 272) on 2026-12-08. Move these with prod: a bench green on other commits is not deploy proof.
@@ -118,8 +159,10 @@ fetch_app() {
 		git -C apps/$name checkout --quiet FETCH_HEAD"
 }
 
-# The image's copy of an app, if it isn't the release prod runs, is replaced wholesale (never copied over: files
-# only the newer release has would stay behind and be imported).
+# The gate image is the official ERPNext image digest in ci.yml (the r3 prod-parity image was withdrawn by the
+# operator, 2026-12-14). Its copy of an app, if it isn't the release prod runs, is replaced wholesale (never copied
+# over: files only the newer release has would stay behind and be imported), by a depth-1 git fetch of the pinned
+# commit: never an archive, zip or bundle download (Forgejo serves none).
 pin_app() {
 	local name="$1" ref="$2" version="$3" have
 	have="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$BENCH_DIR/apps/$name/$name/__init__.py")"
@@ -152,10 +195,24 @@ prefixed_fields() {
 	{ printf '%s\n' "$out" | grep -oE "\"$1[A-Za-z0-9_]*\"" || true; } | wc -l
 }
 
+# Stored values of Single doctypes whose field starts with the app's prefix, matched literally as above. Deleting a
+# Custom Field never removes its value from tabSingles (custom_field.py has no Singles handling), so a settings
+# value the app wrote outlives the uninstall unless before_uninstall deletes it (Frappe Inventory, 2026-12-14).
+prefixed_singles() {
+	local out
+	out="$(as_frappe "bench --site $SITE execute frappe.db.sql --args \"['select field from \\\`tabSingles\\\`']\"")" || { echo COUNT_FAILED; return; }
+	{ printf '%s\n' "$out" | grep -oE "\"$1[A-Za-z0-9_]*\"" || true; } | wc -l
+}
+
 step lint
 limit 300 "ruff venv" bash -c "python3 -m venv /tmp/lint && /tmp/lint/bin/pip install --quiet 'ruff==$RUFF_VERSION'"
 (cd "$ROOT" && tracked '*.py' | xargs -0 /tmp/lint/bin/ruff format --check --no-cache &&
 	tracked '*.py' | xargs -0 /tmp/lint/bin/ruff check --no-cache)
+rm -rf "$QUALITY" && mkdir -p "$QUALITY"
+(cd "$ROOT/tools" && limit 120 "ratchet tests" "$BENCH_DIR/env/bin/python" -m unittest discover -s . -p 'test_*.py') ||
+	{ echo "RATCHET_SELF_TEST failed"; exit 2; }
+limit 120 "ratchet scan" $RATCHET scan "$ROOT" "$QUALITY/scan.json" || { echo "RATCHET_SCAN failed"; exit 2; }
+echo "scan: $(cat "$QUALITY/scan.json")"
 if [ -n "$FIXTURE_GEN" ]; then
 	rm -rf /tmp/fixtures-gen && mkdir -p /tmp/fixtures-gen
 	limit 120 "fixture generator" python3 "$ROOT/$FIXTURE_GEN" /tmp/fixtures-gen
@@ -254,12 +311,64 @@ done
 # The image keeps its built assets beside sites/ (a volume); email rendering reads sites/assets/assets.json.
 as_frappe "ln -sfn $BENCH_DIR/assets sites/assets"
 
+step ratchets
+# Python: every module the app ships and its tools, tests included, resolving frappe and erpnext from the bench's own
+# environment; then the share of public symbols with a known type (--verifytypes needs the package's py.typed).
+limit 300 "quality venv" bash -c "python3 -m venv /tmp/types && /tmp/types/bin/pip install --quiet 'basedpyright==$BASEDPYRIGHT_VERSION' 'vulture==$VULTURE_VERSION'"
+[ -f "$ROOT/$APP/py.typed" ] || { echo "RATCHET_NO_PY_TYPED $APP/py.typed is missing"; exit 2; }
+cd "$ROOT"
+measure basedpyright 900 /tmp/types/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" --outputjson
+measure verifytypes 900 /tmp/types/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" \
+	--verifytypes "$APP" --ignoreexternal --outputjson
+# Not through xargs, which turns vulture's own status (3: findings) into 123.
+measure vulture 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.py' |
+	{ mapfile -d '' files; /tmp/types/bin/vulture --min-confidence $VULTURE_MIN_CONFIDENCE \"\${files[@]}\"; }"
+# JavaScript: Frappe's desk loads form and report scripts as plain .js, so they stay .js and are checked as strict
+# TypeScript through JSDoc. The tools come from tools/js/package.json (exact pins) and its pnpm lock, into /tmp/js:
+# the checkout is read-only. An app with no desk script measures nothing there and scores its best.
+if [ -n "$(tracked '*.js' | tr -d '\0')" ]; then
+	node_dir="$(su frappe -s /bin/bash -lc 'dirname "$(command -v node)"')"
+	export PATH="$node_dir:$PATH"
+	limit 300 "pnpm" npm install --global --prefix /tmp/pnpm --no-audit --no-fund --silent "pnpm@$PNPM_VERSION"
+	mkdir -p /tmp/js && cp "$ROOT/tools/js/package.json" /tmp/js/
+	if [ -f "$ROOT/tools/js/pnpm-lock.yaml" ]; then
+		cp "$ROOT/tools/js/pnpm-lock.yaml" /tmp/js/
+		limit 600 "js tools" /tmp/pnpm/bin/pnpm install --dir /tmp/js --frozen-lockfile --ignore-scripts --silent
+	else
+		# No lock yet: resolve one, and print it for the owner to commit (the run fails at its end, RATCHET_NO_LOCK).
+		limit 600 "js tools" /tmp/pnpm/bin/pnpm install --dir /tmp/js --ignore-scripts --silent
+		no_lock=1
+	fi
+	measure tsc 300 /tmp/js/node_modules/.bin/tsc -p "$ROOT/tools/js/tsconfig.json" --pretty false
+	measure type-coverage 300 /tmp/js/node_modules/.bin/type-coverage -p "$ROOT/tools/js/tsconfig.json" --strict --json-output
+	measure biome 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.js' |
+	{ mapfile -d '' files; /tmp/js/node_modules/.bin/biome lint --reporter=github --error-on-warnings \"\${files[@]}\"; }"
+else
+	for name in tsc biome; do : > "$QUALITY/$name.out"; echo 0 > "$QUALITY/$name.rc"; done
+	echo '{"correctCount": 0, "totalCount": 0}' > "$QUALITY/type-coverage.out"; echo 0 > "$QUALITY/type-coverage.rc"
+fi
+cd /
+# Any diagnostics, in full, for whoever lowers the counts; then the verdicts. A regression ends the gate here, in
+# the fast tier, before the site is built (Code Quality and Testing: slow tests run only after the fast tier passes).
+"$BENCH_DIR/env/bin/python" -c "import json,sys
+for d in json.load(open(sys.argv[1])).get('generalDiagnostics', []):
+    if d.get('severity') == 'error': print(f\"{d['file']}:{d['range']['start']['line'] + 1}: {d.get('rule', '')} {d['message'].splitlines()[0]}\")" \
+	"$QUALITY/basedpyright.out" 2>/dev/null | sed "s#^$ROOT/##" | sort | head -400 || true
+{ cat "$QUALITY/tsc.out" "$QUALITY/biome.out" | head -200; } || true
+fast_status=0
+$RATCHET check fast "$QUALITY" "$BASELINE" "$QUALITY/verdicts.jsonl" || fast_status=$?
+case $fast_status in
+	0) ;;
+	3) echo "RATCHET_REGRESSION: the fast tier regressed"; exit 2 ;;
+	*) echo "RATCHET_TOOL_FAILED: a checker did not run to completion"; exit 2 ;;
+esac
+
 step install
 install_apps="--install-app erpnext --install-app payments"
 for dep_name in "${dep_names[@]}"; do
 	install_apps+=" --install-app $dep_name"
 done
-frappe_limit 1200 "new-site" "bench new-site $SITE --db-root-password $DB_ROOT_PASSWORD --admin-password ci-admin --mariadb-user-host-login-scope=localhost $install_apps --install-app $APP >/dev/null"
+frappe_limit 2400 "new-site" "bench new-site $SITE --db-root-password $DB_ROOT_PASSWORD --admin-password ci-admin --mariadb-user-host-login-scope=localhost $install_apps --install-app $APP >/dev/null"
 as_frappe "bench --site $SITE set-config allow_tests true"
 setup_hook site
 
@@ -275,9 +384,9 @@ app_state() {
 		printf '%s ' "$(site_count "{'dt': '$dt', 'filters': {'module': '$MODULE'}}")"
 	done
 }
-frappe_limit 900 "migrate 1" "bench --site $SITE migrate >/dev/null"
+frappe_limit 1800 "migrate 1" "bench --site $SITE migrate >/dev/null"
 state_before="$(app_state)"
-frappe_limit 900 "migrate 2" "bench --site $SITE migrate >/dev/null"
+frappe_limit 1800 "migrate 2" "bench --site $SITE migrate >/dev/null"
 state_after="$(app_state)"
 modules="$(site_count "{'dt': 'Module Def', 'filters': {'app_name': '$APP'}}")"
 echo "$APP state (doctypes fields property-setters): $state_before after one migrate, $state_after after two; module defs: $modules"
@@ -308,6 +417,7 @@ omit =
 [report]
 omit =
 	*/tests/*
+	*/test_*.py
 	*/tools/*
 show_missing = True
 # Imports only a type checker reads are never executed, and the package's __version__ line runs when frappe
@@ -320,7 +430,7 @@ fail_under = 100
 RC
 chown "$(id -u frappe):$(id -g frappe)" "$BENCH_DIR/sites/.coveragerc"
 set +e
-frappe_limit 1800 "run-tests" "bench --site $SITE run-tests --app $APP --coverage --junit-xml-output $JUNIT" 2>&1 | tee "$LOG"
+frappe_limit 3600 "run-tests" "bench --site $SITE run-tests --app $APP --coverage --junit-xml-output $JUNIT" 2>&1 | tee "$LOG"
 rc=${PIPESTATUS[0]}
 set -e
 grep -q '^STEP_TIMEOUT ' "$LOG" && exit 10
@@ -341,11 +451,16 @@ if [ -n "$PURE_TESTS" ]; then
 	[ "$pure_rc" = 0 ] || { echo "PURE_TESTS_FAILED rc=$pure_rc"; [ "$rc" = 0 ] && rc=2; }
 	grep -Eq "^[1-9][0-9]* passed" "$LOG" || { echo "NO_PURE_TESTS_RAN"; rc=3; }
 fi
+# Each defined test is keyed by its file's module and its name, so two files with a test of the same name count as two
+# (a name-only sort -u merged them: inventory 166 names for 168 tests, referrals 139 for 140). A JUnit testcase
+# matches when its classname has the module as a dotted segment (unittest's <module>.<Class>, pytest's dotted path)
+# and its name is the test's; pytest names a parametrized case test_x[…].
 mapfile -t DEFINED_TESTS < <(cd "$ROOT" && tracked "${test_dirs[@]}" | grep -z '/test_[^/]*\.py$' |
-	xargs -0 grep -hoP '^\s*def \Ktest_\w+' | sort -u)
-for test in "${DEFINED_TESTS[@]}"; do
-	# pytest names a parametrized case test_x[…].
-	grep -Eqs "name=\"$test(\"|\[)" "$JUNIT" "$PURE_JUNIT" || { echo "TEST_NOT_RUN $test"; rc=4; }
+	xargs -0 grep -HoP '^\s*def \Ktest_\w+' | sed -E 's#^(.*/)?([^/]+)\.py:#\2 #' | sort -u)
+for entry in "${DEFINED_TESTS[@]}"; do
+	read -r module test <<<"$entry"
+	grep -Eqs "classname=\"([^\"]*\.)?$module(\.[^\"]*)?\" name=\"$test(\"|\[)" "$JUNIT" "$PURE_JUNIT" ||
+		{ echo "TEST_NOT_RUN $module.$test"; rc=4; }
 done
 # Coverage never measures patches (frappe omits them), so every tracked patch module must be imported by name in a
 # tracked test file: <app>.patches.<…>.<module>.
@@ -355,6 +470,9 @@ for patch in "${PATCHES[@]}"; do
 	(cd "$ROOT" && tracked "${test_dirs[@]}" | grep -z '/test_[^/]*\.py$' | xargs -0r grep -qF "$patch") ||
 		{ echo "PATCH_UNTESTED $patch"; [ "$rc" = 0 ] && rc=4; }
 done
+cp "$JUNIT" "$QUALITY/junit-site.xml" 2>/dev/null || true
+[ -z "$PURE_TESTS" ] || cp "$PURE_JUNIT" "$QUALITY/junit-pure.xml" 2>/dev/null || true
+$RATCHET check slow "$QUALITY" "$BASELINE" "$QUALITY/verdicts.jsonl" || { echo "RATCHET_REGRESSION: the slow tier regressed"; [ "$rc" = 0 ] && rc=8; }
 step coverage
 coverage_cmd="../env/bin/python -m coverage report --rcfile=.coveragerc"
 if [ -n "$PURE_TESTS" ]; then
@@ -365,21 +483,67 @@ if ! as_frappe "cd sites && $coverage_cmd"; then
 	[ "$rc" = 0 ] && rc=6
 fi
 
+# The desk for a browser check, only when runner-ci.sh asks with DESK_PORT and the suite passed: the app's seed
+# (tools/desk-check/seed.py), the site served on that port, DESK_READY, then a bounded wait for the runner's browser
+# to finish (/tmp/desk-done). The browser runs on the runner inside the job's scope; its result is runner-ci.sh's
+# to report. bench serve is stopped before the uninstall, so nothing holds the site. (From Last Video Store's
+# market_pricing f366c8e.)
+if [ -n "$DESK_PORT" ] && [ "$rc" = 0 ]; then
+	step desk
+	if [ -f "$ROOT/tools/desk-check/seed.py" ] && install -m 644 "$ROOT/tools/desk-check/seed.py" /tmp/desk-seed.py &&
+		frappe_limit 300 "desk seed" "cd sites && ../env/bin/python /tmp/desk-seed.py $SITE" &&
+		frappe_limit 60 "bench use" "bench use $SITE"; then
+		echo "   $(date -u +%T) $STEP:bench serve"
+		su frappe -s /bin/bash -c "cd $BENCH_DIR && exec bench serve --port $DESK_PORT --noreload" >/tmp/desk-serve.log 2>&1 &
+		serve=$!
+		for _ in $(seq "$DESK_START_SECONDS"); do
+			(exec 3<>"/dev/tcp/127.0.0.1/$DESK_PORT") 2>/dev/null && break
+			sleep 1
+		done
+		if (exec 3<>"/dev/tcp/127.0.0.1/$DESK_PORT") 2>/dev/null; then
+			echo "DESK_READY"
+			for _ in $(seq "$DESK_WAIT_SECONDS"); do
+				[ -e /tmp/desk-done ] && break
+				sleep 1
+			done
+			[ -e /tmp/desk-done ] || echo "DESK_FAILED: the browser check never reported back"
+		else
+			echo "DESK_FAILED: bench serve never listened on $DESK_PORT"
+		fi
+		# The server is su's child: bench replaces itself with `python -m frappe.utils.bench_helper frappe serve`, so
+		# its command line no longer says "bench serve" and a match by name finds nothing (mp-ci-3 waited forever).
+		pkill -P "$serve" || true
+		wait "$serve" || true
+	else
+		echo "DESK_FAILED: tools/desk-check/seed.py is missing or did not run"
+	fi
+fi
+
 step uninstall
 if [ "$rc" = 0 ]; then
 	frappe_limit 600 "uninstall-app" "bench --site $SITE uninstall-app $APP --yes --no-backup >/dev/null"
 	if [ -n "$PREFIX" ]; then
 		left_fields="$(prefixed_fields "$PREFIX")"
+		left_singles="$(prefixed_singles "$PREFIX")"
 	else
 		left_fields=0
+		left_singles=0
 	fi
 	left_module_fields="$(site_count "{'dt': 'Custom Field', 'filters': {'module': '$MODULE'}}")"
 	left_doctypes="$(site_count "{'dt': 'DocType', 'filters': {'module': '$MODULE'}}")"
-	echo "after uninstall: $left_fields ${PREFIX:-(no prefix)} fields, $left_module_fields module fields, $left_doctypes doctypes"
-	[ "$left_fields" = 0 ] && [ "$left_module_fields" = 0 ] && [ "$left_doctypes" = 0 ] ||
+	echo "after uninstall: $left_fields ${PREFIX:-(no prefix)} fields, $left_singles stored settings values, $left_module_fields module fields, $left_doctypes doctypes"
+	[ "$left_fields" = 0 ] && [ "$left_singles" = 0 ] && [ "$left_module_fields" = 0 ] && [ "$left_doctypes" = 0 ] ||
 		{ echo "UNINSTALL_LEFT_BEHIND"; rc=7; }
 fi
 
+# Last: a baseline that improved, or was never seeded, fails the run (the checkout is read-only, so the owner commits
+# the printed baseline). Run after everything else so one run gives the whole baseline.
+$RATCHET final "$QUALITY/verdicts.jsonl" "$BASELINE" || [ "$rc" != 0 ] || rc=9
+if [ "${no_lock:-0}" = 1 ]; then
+	echo "RATCHET_NO_LOCK: commit this as tools/js/pnpm-lock.yaml"
+	echo "RATCHET_LOCK_BEGIN"; cat /tmp/js/pnpm-lock.yaml; echo "RATCHET_LOCK_END"
+	[ "$rc" != 0 ] || rc=9
+fi
 echo "== RESULT rc=$rc tests_defined=${#DEFINED_TESTS[@]} $(date -u +%T)"
 exit "$rc"
 }

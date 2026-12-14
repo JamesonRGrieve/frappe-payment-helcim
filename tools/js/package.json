@@ -1,0 +1,13 @@
+{
+	"name": "frappe-app-js-gate",
+	"private": true,
+	"description": "Type, lint and type-coverage tools for the app's desk scripts (Frappe App Testing Standard, type gate).",
+	"license": "AGPL-3.0-or-later",
+	"devDependencies": {
+		"@biomejs/biome": "2.6.11",
+		"@typescript/native": "npm:typescript@7.0.2",
+		"type-coverage": "2.31.3",
+		"typescript": "npm:@typescript/typescript6@6.0.2"
+	},
+	"packageManager": "pnpm@12.29.0"
+}

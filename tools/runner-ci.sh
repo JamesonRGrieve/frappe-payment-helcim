@@ -15,7 +15,11 @@
 # and the job works in the container's own /tmp (Bench Gotchas: a container must not run in a read-only mount).
 # The podman root and runroot are per job on local /var/tmp and hold only the job's container layer: the image
 # comes read-only from the runner's shared store (CI_IMAGE_STORE, default /var/tmp/ci-images), pulled into it by
-# digest once, under a lock, by whichever job needs it first, so concurrent jobs don't each extract gigabytes.
+# digest once, under a lock, by whichever job needs it first, so concurrent jobs don't each extract gigabytes. The
+# image is the one the commit's own ci.yml names, the same digest Forgejo runs (the r3 prod-parity image was
+# withdrawn by the operator, 2026-12-14).
+# The runners' shared read-only Playwright (never npm install into it or playwright install).
+PLAYWRIGHT_NODE_PATH="${PLAYWRIGHT_NODE_PATH:-/var/cache/runner/tools/playwright-1.63/node_modules}"
 # --cgroups=disabled keeps the container inside this job's scope, and the start check stops the job if the container's
 # processes are anywhere else.
 # Rootless podman keeps the user's namespaces alive through one pause process per user, started by whichever podman
@@ -83,8 +87,13 @@ main() {
 			"$quoted" "$init_pid" "$scope" "$init_pid"
 		printf -v quoted '%secho "cleanup: podman left %q running; killing its init %q" >&2; kill -9 %q; fi; ' \
 			"$quoted" "$name" "$init_pid" "$init_pid"
-		printf -v quoted '%spodman unshare sh -c %q' "$quoted" \
+		# The unshare runs with the job's own store flags and under a time limit: a bare `podman unshare` hung with no
+		# children after rc 0 on three runs (auction runs 7 and 8, importer 995e5d7d, 2026-12-10), holding the scope
+		# open until it was killed by hand. On a timeout the job dir is left and named, never waited on.
+		printf -v quoted '%stimeout -k 5 120 podman %s unshare sh -c %q || ' "$quoted" "$opts" \
 			"umount -l '$podman_root/overlay' 2>/dev/null; rm -rf '/var/tmp/$job'"
+		printf -v quoted '%secho "cleanup: podman unshare did not finish; /var/tmp/%q left for the runner sweep" >&2' \
+			"$quoted" "$job"
 		trap "$quoted" EXIT
 	}
 	local scope
@@ -103,10 +112,24 @@ main() {
 		return 1
 	fi
 	echo "checkout: $checkout at $sha" | tee "$result/summary.txt"
+	# The image the commit's ci.yml names, so a runner tests what Forgejo tests.
+	local image
 	image="$(git -C "$checkout" show "$sha:.forgejo/workflows/ci.yml" | sed -n 's/^ *image: *//p')"
+	[[ "$image" == *@sha256:* ]] || { echo "image: FAIL, ci.yml names no image by digest" | tee -a "$result/summary.txt"; return 1; }
+
+	# The desk check, for an app that has one: ci.sh serves the desk on the block's third port and this job's browser
+	# opens the app's forms there (tools/desk-check/check.cjs). A skip is said out loud and proves nothing.
+	local desk_port="" desk_status=0 desk_reason=""
+	if [ ! -f "$checkout/tools/desk-check/check.cjs" ]; then
+		echo "DESK_CHECK: none" | tee -a "$result/summary.txt"
+	elif [ ! -d "$PLAYWRIGHT_NODE_PATH/playwright" ]; then
+		echo "DESK_CHECK_SKIPPED: no playwright at $PLAYWRIGHT_NODE_PATH" | tee -a "$result/summary.txt"
+	else
+		desk_port=$((port_base + 2))
+	fi
 
 	local port
-	for port in "$port_base" "$((port_base + 1))"; do
+	for port in "$port_base" "$((port_base + 1))" $desk_port; do
 		if ss -ltnH "sport = :$port" | grep -q .; then
 			echo "port $port is already in use" | tee -a "$result/summary.txt"
 			return 1
@@ -147,14 +170,47 @@ main() {
 	esac
 
 	# ci.sh finds the checkout from its own path and installs the app's tracked files into the container's bench.
-	p exec -e DB_PORT="$port_base" -e REDIS_PORT="$((port_base + 1))" "$name" \
-		bash "$checkout/tools/ci.sh" >"$result/ci.log" 2>&1
+	p exec -e DB_PORT="$port_base" -e REDIS_PORT="$((port_base + 1))" -e DESK_PORT="$desk_port" "$name" \
+		bash "$checkout/tools/ci.sh" >"$result/ci.log" 2>&1 &
+	local ci=$!
+	if [ -n "$desk_port" ]; then
+		# ci.sh prints DESK_READY once the desk answers; its exit or a DESK_FAILED line ends the wait instead.
+		while kill -0 "$ci" 2>/dev/null && ! grep -qE "^DESK_(READY|FAILED)" "$result/ci.log"; do sleep 2; done
+		if grep -q "^DESK_READY" "$result/ci.log"; then
+			mkdir -p "$result/shots"
+			# No session bus for the browser: with one, Chromium has systemd move it to a scope of its own, outside
+			# this job's memory cap (Runner Lessons). check.cjs stops before any page if a browser process is outside.
+			DBUS_SESSION_BUS_ADDRESS=disabled: NODE_PATH="$PLAYWRIGHT_NODE_PATH" \
+				PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" ADMIN_PASSWORD=ci-admin \
+				timeout 600 "${NODE:-$HOME/.local/bin/node}" "$checkout/tools/desk-check/check.cjs" \
+				"http://127.0.0.1:$desk_port" "$result/shots" >"$result/desk.log" 2>&1 || desk_status=$?
+			[ "$desk_status" = 0 ] || desk_reason="check.cjs rc=$desk_status, see desk.log"
+			p exec "$name" cat /tmp/desk-serve.log >"$result/serve.log" 2>&1
+			p exec "$name" touch /tmp/desk-done
+		elif grep -q "^DESK_FAILED" "$result/ci.log"; then
+			desk_status=1
+			desk_reason="the desk never came up"
+		fi
+	fi
+	wait "$ci"
 	status=$?
+	if [ -n "$desk_port" ]; then
+		if [ "$status" != 0 ]; then
+			# The desk runs only after a green suite; ci.sh's own failure is the result.
+			echo "DESK_CHECK: not run, ci.sh failed" >>"$result/ci.log"
+		elif [ "$desk_status" = 0 ] && grep -q "^DESK_READY" "$result/ci.log"; then
+			echo "DESK_CHECK: passed" >>"$result/ci.log"
+		else
+			# Diagnostic only: the gate image's desk bundle is built for its own frappe release, not the pinned one the
+			# job swaps in, so its lists can refuse every call (Testing Standard). It never fails the gate.
+			echo "DESK_CHECK_DIAGNOSTIC: ${desk_reason:-see ci.log}" >>"$result/ci.log"
+		fi
+	fi
 	if ! at_granted_commit; then
 		echo "TREE_MOVED: $checkout changed during the run; this result proves nothing" | tee -a "$result/ci.log"
 		status=9
 	fi
-	grep -E "^(== |Ran |OK|FAILED|TOTAL|[A-Z_]+_[A-Z_]+|[a-z_]+ state \(|[a-z_]+ fields: |   [0-9]{2}:|after uninstall|TEST_NOT_RUN|TREE_MOVED)" "$result/ci.log" \
+	grep -E "^(== |Ran |OK|FAILED|TOTAL|[0-9]+ (passed|failed)|[A-Z_]+_[A-Z_]+|[a-z_]+ state \(|[a-z_]+ fields: |fixtures: |   [0-9]{2}:|after uninstall|TEST_NOT_RUN|TREE_MOVED)" "$result/ci.log" \
 		>>"$result/summary.txt"
 	echo "ci.sh rc=$status" | tee -a "$result/summary.txt"
 	echo "memory peak: $(cat "/sys/fs/cgroup$scope/memory.peak")" | tee -a "$result/summary.txt"

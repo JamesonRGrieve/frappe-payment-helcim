@@ -1,0 +1,27 @@
+{
+	"files": {
+		"includes": [
+			"**/*.js",
+			"!**/public/dist/**",
+			"!**/node_modules/**"
+		]
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"recommended": true,
+			"suspicious": {
+				"noExplicitAny": "error"
+			},
+			"complexity": {
+				"noExcessiveCognitiveComplexity": "error"
+			}
+		}
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"assist": {
+		"enabled": false
+	}
+}

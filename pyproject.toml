@@ -23,6 +23,15 @@ build-backend = "flit_core.buildapi"
 [tool.bench.frappe-dependencies]
 frappe = ">=16.0.0,<17.0.0"
 
+[tool.basedpyright]
+# Python stack standard and the operator's 2026-12-14 order (full type coverage): strict, with the error count a
+# one-way ratchet to zero in tools/ratchet.py (.ratchet-baseline.json).
+typeCheckingMode = "strict"
+pythonVersion = "3.14"
+include = ["payment_helcim", "tools", "tests"]
+reportMissingTypeStubs = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+
 [tool.ruff]
 line-length = 110
 target-version = "py314"
@@ -30,6 +39,9 @@ target-version = "py314"
 [tool.ruff.lint]
 select = ["F", "E", "W", "I", "UP", "B"]
 ignore = ["E101", "W191", "E501"]
+# Generated doctype field blocks use DF.Literal["a", "b"]; without this ruff reads the
+# strings as forward references (F722/F821/UP037).
+typing-modules = ["frappe.types.DF"]
 
 [tool.ruff.format]
 quote-style = "double"

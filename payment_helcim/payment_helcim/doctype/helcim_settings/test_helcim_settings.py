@@ -13,6 +13,7 @@ from frappe.utils import get_url
 from payment_helcim import helcim_client
 from payment_helcim.api import payable_request
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import unwrap_event
+from payment_helcim.tests import schema
 from payment_helcim.tests.helpers import ensure_settings
 from payment_helcim.tests.replay import Replay, Response, unreachable
 
@@ -22,6 +23,10 @@ SVIX_TIMESTAMP = "1614265330"
 SVIX_BODY = '{"test": 2432232314}'
 SVIX_SIGNATURE = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
 GATEWAY = "_Test Helcim"
+
+
+class TestHelcimSettingsSchema(schema.SchemaCase):
+	DOCTYPE = "Helcim Settings"
 
 
 class TestHelcimClient(FrappeTestCase):
