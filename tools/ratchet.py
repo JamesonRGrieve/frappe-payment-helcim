@@ -173,12 +173,29 @@ def biome_findings(run: ToolRun) -> int:
 	return counted("biome", run, len(lines), FOUND_ONE)
 
 
+XML_DECLARATION = re.compile(r"<\?xml[^>]*\?>")
+
+
+def junit_testcases(text: str) -> int:
+	"""The <testcase>s in one report file. `bench run-tests --junit-xml-output` writes one XML document per test
+	category (IntegrationTestCase, FrappeTestCase, ERPNextTestSuite, ...) into the same file, so the documents are
+	parsed together: their declarations dropped and the rest wrapped in one root."""
+	root = ElementTree.fromstring(f"<reports>{XML_DECLARATION.sub('', text)}</reports>")
+	return sum(1 for _ in root.iter("testcase"))
+
+
 def junit_tests(directory: Path) -> int:
 	"""Every <testcase> across the run's JUnit reports (junit-*.xml in the measure dir)."""
 	reports = sorted(directory.glob("junit-*.xml"))
 	if not reports:
 		raise ToolFailed(f"tests: no junit-*.xml in {directory}")
-	return sum(sum(1 for _ in ElementTree.parse(report).iter("testcase")) for report in reports)
+	total = 0
+	for report in reports:
+		try:
+			total += junit_testcases(report.read_text(encoding="utf-8", errors="replace"))
+		except ElementTree.ParseError as error:
+			raise ToolFailed(f"tests: {report.name} is not JUnit XML ({error})") from error
+	return total
 
 
 def scanned(directory: Path, key: str) -> int:
