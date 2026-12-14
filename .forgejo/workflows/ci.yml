@@ -12,17 +12,18 @@ on:
 
 jobs:
   test:
-    runs-on: small
-    container:
-      # frappe/erpnext:v16.62.0, prod-frappe's erpnext release (tools/ci.sh pins frappe and payments to prod's
-      # commits). A digest is pulled only from the runner's pre-pull list (SOP CI Runners → Gotchas); this is the
-      # digest frappe-payment-moneris's workflow already uses.
-      image: docker.io/frappe/erpnext@sha256:9126e46a87c021049d1a2db50c4725e22318861806fa02b8a9efc0567e37abf6
-      options: --user 0
+    # The frappe-ci label (gigabyte only; Runners, card z3/387) starts the job inside the prebuilt Frappe CI image,
+    # localhost/zephyrex/frappe-ci@sha256:9e38caec… (as root): frappe/erpnext@sha256:9126e46a… (v16.62.0) plus git,
+    # node 20 and yarn, mariadb, redis, the bench at prod's frappe/erpnext/payments commits and the gate's tools under
+    # /opt/ci, loaded from gigabyte's images NFS share. tools/ci.sh checks each piece and builds what's missing, so a
+    # plain ERPNext container (runs-on: small, container image frappe/erpnext@sha256:9126e46a…, --user 0) still works.
+    runs-on: frappe-ci
     timeout-minutes: 150
     steps:
       - name: Install git and node
+        # The prebuilt Frappe CI image has both; a plain ERPNext image installs them.
         run: |
+          if command -v git >/dev/null && command -v nodejs >/dev/null; then git --version; exit 0; fi
           echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
           apt-get update -qq && apt-get install -y -qq --no-install-recommends git nodejs >/dev/null
       - uses: https://code.forgejo.org/actions/checkout@v4

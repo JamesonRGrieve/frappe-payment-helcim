@@ -174,6 +174,11 @@ frappe_limit() {
 	limit "$seconds" "$label" su frappe -s /bin/bash -c "cd $BENCH_DIR && $*"
 }
 
+# The prebuilt Frappe CI image (ci.yml; Runners, card z3/387) carries the tool envs under /opt/ci and the bench at
+# prod's pins. Each is used only when it is there at exactly the version pinned here; otherwise the gate builds it as
+# on the plain ERPNext image. image_pip <venv> <name==version>: the venv has that exact package.
+image_pip() { [ -x "$1/bin/pip" ] && "$1/bin/pip" freeze --all 2>/dev/null | grep -qixF "$2"; }
+
 # One app at one commit into apps/<name>, fetched at depth 1 by its commit id, as the bench's own user.
 fetch_app() {
 	local name="$1" url="$2" ref="$3"
@@ -195,7 +200,9 @@ pin_app() {
 	fi
 	echo "$name $have in the image; replacing with $version ($ref)"
 	fetch_app "$name" "https://github.com/frappe/$name" "$ref"
+	refetched=1
 }
+refetched=0
 
 # A count on the site. `bench execute` prints nothing when the result is falsy, so an empty answer from a call that
 # succeeded is 0; a call that fails prints COUNT_FAILED, which no comparison with a number accepts.
@@ -228,11 +235,17 @@ prefixed_singles() {
 }
 
 step lint
-limit 300 "ruff venv" bash -c "python3 -m venv /tmp/lint && /tmp/lint/bin/pip install --quiet 'ruff==$RUFF_VERSION'"
+LINT=/tmp/lint
+if image_pip /opt/ci/lint "ruff==$RUFF_VERSION"; then
+	LINT=/opt/ci/lint
+	echo "ruff $RUFF_VERSION: the image's"
+else
+	limit 300 "ruff venv" bash -c "python3 -m venv $LINT && $LINT/bin/pip install --quiet 'ruff==$RUFF_VERSION'"
+fi
 lint_files=('*.py')
 [ "${#LINT_PATHS[@]}" -eq 0 ] || lint_files=("${LINT_PATHS[@]}")
-(cd "$ROOT" && tracked "${lint_files[@]}" | xargs -0 /tmp/lint/bin/ruff format --check --no-cache &&
-	tracked "${lint_files[@]}" | xargs -0 /tmp/lint/bin/ruff check --no-cache)
+(cd "$ROOT" && tracked "${lint_files[@]}" | xargs -0 "$LINT/bin/ruff" format --check --no-cache &&
+	tracked "${lint_files[@]}" | xargs -0 "$LINT/bin/ruff" check --no-cache)
 rm -rf "$QUALITY" && mkdir -p "$QUALITY"
 (cd "$ROOT/tools" && limit 120 "ratchet tests" "$BENCH_DIR/env/bin/python" -m unittest discover -s . -p 'test_*.py') ||
 	{ echo "RATCHET_SELF_TEST failed"; exit 2; }
@@ -264,11 +277,15 @@ fi
 
 step services
 # The runners have no IPv6 egress, and Debian's mirrors answer AAAA first.
-echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
-limit 300 "apt-get update" apt-get update -qq
-# The redirect sits inside the command, so limit's own lines (the timestamp, STEP_TIMEOUT) still reach the log.
-limit 600 "apt-get install" bash -c \
-	"DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends mariadb-server redis-server >/dev/null"
+if command -v mariadbd >/dev/null && command -v redis-server >/dev/null; then
+	echo "services: the image's $(mariadbd --version | head -1), $(redis-server --version | head -1)"
+else
+	echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
+	limit 300 "apt-get update" apt-get update -qq
+	# The redirect sits inside the command, so limit's own lines (the timestamp, STEP_TIMEOUT) still reach the log.
+	limit 600 "apt-get install" bash -c \
+		"DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends mariadb-server redis-server >/dev/null"
+fi
 mkdir -p /run/mysqld && chown mysql:mysql /run/mysqld
 cat > /etc/mysql/conf.d/frappe.cnf <<CNF
 [mysqld]
@@ -297,7 +314,12 @@ pin_app erpnext "$ERPNEXT_REF" "$ERPNEXT_VERSION"
 # Everything under apps/ is written by the frappe user, the owner of the image's bench. A recursive chown of apps/
 # afterwards would copy every file of the image's apps up into the container layer (711 MB and 30 minutes in D state
 # on a busy runner, Frappe Vehicles on 58138, 2026-12-09).
-fetch_app payments https://github.com/frappe/payments "$PAYMENTS_REF"
+if [ "$(git -c safe.directory='*' -C "$BENCH_DIR/apps/payments" rev-parse HEAD 2>/dev/null)" = "$PAYMENTS_REF" ]; then
+	echo "payments $PAYMENTS_REF (the image's)"
+else
+	fetch_app payments https://github.com/frappe/payments "$PAYMENTS_REF"
+	refetched=1
+fi
 dep_names=()
 for dep in "${DEPS[@]}"; do
 	read -r dep_name dep_url dep_ref <<<"$dep"
@@ -308,7 +330,14 @@ done
 as_frappe "mkdir -p apps/$APP"
 # The bench installs the app from its own apps/ directory, inside this throwaway container.
 tracked | tar -C "$ROOT" --null -T - -cf - | as_frappe "tar -C apps/$APP -xf -"
-frappe_limit 900 "pip frappe erpnext payments" "env/bin/pip install --quiet -e apps/frappe -e apps/erpnext -e apps/payments"
+# The prebuilt image installed all three editable at these commits (its bench-freeze.txt); a refetch reinstalls.
+if [ "$refetched" = 0 ] && [ -f /home/frappe/bench-freeze.txt ] &&
+	[ "$(as_frappe "env/bin/python -c 'import payments; print(payments.__file__)'" 2>/dev/null)" = \
+		"$BENCH_DIR/apps/payments/payments/__init__.py" ]; then
+	echo "frappe, erpnext and payments: installed in the image"
+else
+	frappe_limit 900 "pip frappe erpnext payments" "env/bin/pip install --quiet -e apps/frappe -e apps/erpnext -e apps/payments"
+fi
 for dep_name in "${dep_names[@]}"; do
 	frappe_limit 300 "pip $dep_name" "env/bin/pip install --quiet --no-deps -e apps/$dep_name"
 done
@@ -357,13 +386,38 @@ if [ -n "$FRONTEND_DIR" ]; then
 	frappe_limit 1200 "yarn build" "cd apps/$APP/$FRONTEND_DIR && NODE_OPTIONS=--max-old-space-size=3072 yarn build" ||
 		{ echo "FRONTEND_BUILD_FAILED yarn build"; exit 2; }
 	echo "frontend: built"
+	# Component tests: vitest --run when the frontend has a vitest config or a `test` script; a failure fails the gate
+	# (FRONTEND_TESTS_FAILED, rc 2). Under UPSTREAM_BASE only the fork's own test files run (none: nothing runs).
+	front="$BENCH_DIR/apps/$APP/$FRONTEND_DIR"
+	if compgen -G "$front/vitest.config.*" >/dev/null ||
+		as_frappe "cd apps/$APP/$FRONTEND_DIR && node -e 'process.exit(require(\"./package.json\").scripts?.test ? 0 : 1)'"; then
+		vitest_files=()
+		if [ -n "$UPSTREAM_BASE" ]; then
+			mapfile -t vitest_files < <($RATCHET files "$QUALITY/fork-lines.json" "" all |
+				grep -E "^$FRONTEND_DIR/.*\.(test|spec)\.[cm]?[jt]sx?$" | sed "s#^$FRONTEND_DIR/##")
+		fi
+		if [ -n "$UPSTREAM_BASE" ] && [ "${#vitest_files[@]}" -eq 0 ]; then
+			echo "frontend tests: the fork adds or changes none"
+		else
+			frappe_limit 900 "vitest" "cd apps/$APP/$FRONTEND_DIR && yarn vitest --run ${vitest_files[*]}" ||
+				{ echo "FRONTEND_TESTS_FAILED"; exit 2; }
+			echo "frontend tests: passed"
+		fi
+	fi
 fi
 
 step ratchets
 # Python: every module the app ships and its tools, tests included, resolving frappe and erpnext from the bench's own
 # environment; then the share of public symbols with a known type (--verifytypes needs the package's py.typed).
 # types-boto3[s3] types the boto3 S3 client for apps that use it; type checking only, never installed in the bench.
-limit 300 "quality venv" bash -c "python3 -m venv /tmp/types && /tmp/types/bin/pip install --quiet 'basedpyright==$BASEDPYRIGHT_VERSION' 'vulture==$VULTURE_VERSION' 'types-boto3[s3]==$TYPES_BOTO3_VERSION'"
+TYPES=/tmp/types
+if image_pip /opt/ci/types "basedpyright==$BASEDPYRIGHT_VERSION" && image_pip /opt/ci/types "vulture==$VULTURE_VERSION" &&
+	image_pip /opt/ci/types "types-boto3==$TYPES_BOTO3_VERSION"; then
+	TYPES=/opt/ci/types
+	echo "basedpyright $BASEDPYRIGHT_VERSION, vulture $VULTURE_VERSION, types-boto3 $TYPES_BOTO3_VERSION: the image's"
+else
+	limit 300 "quality venv" bash -c "python3 -m venv $TYPES && $TYPES/bin/pip install --quiet 'basedpyright==$BASEDPYRIGHT_VERSION' 'vulture==$VULTURE_VERSION' 'types-boto3[s3]==$TYPES_BOTO3_VERSION'"
+fi
 [ -f "$ROOT/$APP/py.typed" ] || { echo "RATCHET_NO_PY_TYPED $APP/py.typed is missing"; exit 2; }
 cd "$ROOT"
 # UPSTREAM_BASE hands basedpyright, vulture, tsc and Biome the fork's files only (an added file whole, a modified
@@ -383,17 +437,20 @@ fork_tsconfig() {
 	for file in "$@"; do list+=", \"$ROOT/$file\""; done
 	printf '{"extends": "%s", "include": [%s], "exclude": []}\n' "$ROOT/tools/js/tsconfig.json" "$list" > "$out"
 }
-measure basedpyright 900 /tmp/types/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" --outputjson "${fork_py[@]}"
-measure verifytypes 900 /tmp/types/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" \
+measure basedpyright 900 $TYPES/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" --outputjson "${fork_py[@]}"
+measure verifytypes 900 $TYPES/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" \
 	--verifytypes "$APP" --ignoreexternal --outputjson
 if [ -n "$UPSTREAM_BASE" ]; then
-	measure vulture 300 /tmp/types/bin/vulture --min-confidence "$VULTURE_MIN_CONFIDENCE" "${fork_py[@]}"
+	measure vulture 300 $TYPES/bin/vulture --min-confidence "$VULTURE_MIN_CONFIDENCE" "${fork_py[@]}"
 else
 	# Not through xargs, which turns vulture's own status (3: findings) into 123.
 	measure vulture 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.py' |
-	{ mapfile -d '' files; /tmp/types/bin/vulture --min-confidence $VULTURE_MIN_CONFIDENCE \"\${files[@]}\"; }"
+	{ mapfile -d '' files; $TYPES/bin/vulture --min-confidence $VULTURE_MIN_CONFIDENCE \"\${files[@]}\"; }"
 fi
-js_present="$(tracked '*.js' | tr -d '\0')"
+# Vendored third-party code (public/js/vendor/ and the like, unmodified copies) is never the app's: tsconfig.json,
+# biome.json, ratchet.py's scans and fork lists, and the lists below all leave out **/vendor/**.
+JS_FILES=('*.js' ':(exclude,glob)**/vendor/**')
+js_present="$(tracked "${JS_FILES[@]}" | tr -d '\0')"
 [ -z "$UPSTREAM_BASE" ] || js_present="${fork_js[*]}"
 # JavaScript: Frappe's desk loads form and report scripts as plain .js, so they stay .js and are checked as strict
 # TypeScript through JSDoc. The tools come from tools/js/package.json (exact pins) and its pnpm lock, into /tmp/js:
@@ -401,9 +458,23 @@ js_present="$(tracked '*.js' | tr -d '\0')"
 if [ -n "$js_present" ]; then
 	node_dir="$(su frappe -s /bin/bash -lc 'dirname "$(command -v node)"')"
 	export PATH="$node_dir:$PATH"
-	limit 300 "pnpm" npm install --global --prefix /tmp/pnpm --no-audit --no-fund --silent "pnpm@$PNPM_VERSION"
-	mkdir -p /tmp/js && cp "$ROOT/tools/js/package.json" /tmp/js/
-	if [ -f "$ROOT/tools/js/pnpm-lock.yaml" ]; then
+	mkdir -p /tmp/js
+	# The image's JS tools count only when built from this exact package.json and lock (pnpm's frozen install).
+	JS=/tmp/js
+	if [ -x /opt/ci/js/node_modules/.bin/tsc ] && [ -f "$ROOT/tools/js/pnpm-lock.yaml" ] &&
+		cmp -s /opt/ci/js/package.json "$ROOT/tools/js/package.json" &&
+		cmp -s /opt/ci/js/pnpm-lock.yaml "$ROOT/tools/js/pnpm-lock.yaml"; then
+		JS=/opt/ci/js
+		echo "js tools: the image's (same package.json and lock)"
+	elif [ "$(/opt/ci/pnpm/bin/pnpm --version 2>/dev/null)" = "$PNPM_VERSION" ]; then
+		echo "pnpm $PNPM_VERSION: the image's"
+		mkdir -p /tmp/pnpm/bin && ln -sf /opt/ci/pnpm/bin/pnpm /tmp/pnpm/bin/pnpm
+	else
+		limit 300 "pnpm" npm install --global --prefix /tmp/pnpm --no-audit --no-fund --silent "pnpm@$PNPM_VERSION"
+	fi
+	if [ "$JS" = /opt/ci/js ]; then
+		:
+	elif cp "$ROOT/tools/js/package.json" /tmp/js/ && [ -f "$ROOT/tools/js/pnpm-lock.yaml" ]; then
 		cp "$ROOT/tools/js/pnpm-lock.yaml" /tmp/js/
 		limit 600 "js tools" /tmp/pnpm/bin/pnpm install --dir /tmp/js --frozen-lockfile --ignore-scripts --silent
 	else
@@ -413,19 +484,19 @@ if [ -n "$js_present" ]; then
 	fi
 	if [ -n "$UPSTREAM_BASE" ]; then
 		fork_tsconfig /tmp/js/tsconfig.fork.json "${fork_js[@]}"
-		measure tsc 300 /tmp/js/node_modules/.bin/tsc -p /tmp/js/tsconfig.fork.json --pretty false
+		measure tsc 300 $JS/node_modules/.bin/tsc -p /tmp/js/tsconfig.fork.json --pretty false
 		if [ "${#fork_js_added[@]}" -gt 0 ]; then
 			fork_tsconfig /tmp/js/tsconfig.added.json "${fork_js_added[@]}"
-			measure type-coverage 300 /tmp/js/node_modules/.bin/type-coverage -p /tmp/js/tsconfig.added.json --strict --json-output
+			measure type-coverage 300 $JS/node_modules/.bin/type-coverage -p /tmp/js/tsconfig.added.json --strict --json-output
 		else
 			echo '{"correctCount": 0, "totalCount": 0}' > "$QUALITY/type-coverage.out"; echo 0 > "$QUALITY/type-coverage.rc"
 		fi
-		measure biome 300 /tmp/js/node_modules/.bin/biome lint --reporter=github --error-on-warnings "${fork_js[@]}"
+		measure biome 300 $JS/node_modules/.bin/biome lint --reporter=github --error-on-warnings "${fork_js[@]}"
 	else
-		measure tsc 300 /tmp/js/node_modules/.bin/tsc -p "$ROOT/tools/js/tsconfig.json" --pretty false
-		measure type-coverage 300 /tmp/js/node_modules/.bin/type-coverage -p "$ROOT/tools/js/tsconfig.json" --strict --json-output
-		measure biome 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.js' |
-	{ mapfile -d '' files; /tmp/js/node_modules/.bin/biome lint --reporter=github --error-on-warnings \"\${files[@]}\"; }"
+		measure tsc 300 $JS/node_modules/.bin/tsc -p "$ROOT/tools/js/tsconfig.json" --pretty false
+		measure type-coverage 300 $JS/node_modules/.bin/type-coverage -p "$ROOT/tools/js/tsconfig.json" --strict --json-output
+		measure biome 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.js' ':(exclude,glob)**/vendor/**' |
+	{ mapfile -d '' files; $JS/node_modules/.bin/biome lint --reporter=github --error-on-warnings \"\${files[@]}\"; }"
 	fi
 else
 	for name in tsc biome; do : > "$QUALITY/$name.out"; echo 0 > "$QUALITY/$name.rc"; done
