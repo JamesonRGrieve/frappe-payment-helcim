@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -149,6 +150,200 @@ class Scans(unittest.TestCase):
 			"app/app/claim.py",
 		]
 		self.assertEqual(ratchet.doctype_test_gaps(paths), 1)
+
+
+DIFF = """diff --git a/app/new.py b/app/new.py
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/app/new.py
+@@ -0,0 +1,3 @@
++a = 1
++b = 2
++c = 3
+diff --git a/app/old.py b/app/old.py
+index 2222222..3333333 100644
+--- a/app/old.py
++++ b/app/old.py
+@@ -4,0 +5,2 @@ def f():
++    g()
++    h()
+@@ -9 +11 @@ def k():
+-    x
++    y
+@@ -20,2 +21,0 @@ def m():
+-    p
+-    q
+"""
+
+
+def fork() -> ratchet.Fork:
+	return ratchet.Fork(
+		"/r",
+		{
+			"app/new.py": None,
+			"app/old.py": frozenset({5, 6, 11}),
+			"app/public/js/a.js": frozenset({3}),
+			"app/app/doctype/store/store.py": None,
+		},
+	)
+
+
+class ForkMode(unittest.TestCase):
+	def test_parse_diff_keeps_new_files_whole_and_added_lines_of_changed_ones(self) -> None:
+		self.assertEqual(ratchet.parse_diff(DIFF), {"app/new.py": None, "app/old.py": [5, 6, 11]})
+
+	def test_owns_reads_absolute_and_relative_paths(self) -> None:
+		lines = fork()
+		self.assertTrue(lines.owns("/r/app/new.py", 400))
+		self.assertTrue(lines.owns("app/old.py", 11))
+		self.assertTrue(lines.owns("./app/old.py", 5))
+		self.assertFalse(lines.owns("/r/app/old.py", 7))
+		self.assertFalse(lines.owns("/r/app/old.py", None))
+		self.assertFalse(lines.owns("/r/app/upstream.py", 1))
+		self.assertEqual(lines.added(), ["app/app/doctype/store/store.py", "app/new.py"])
+		self.assertEqual(
+			ratchet.fork_files(lines, ".py", "all"),
+			["app/app/doctype/store/store.py", "app/new.py", "app/old.py"],
+		)
+		self.assertEqual(ratchet.module_name("app/app/__init__.py"), "app.app")
+
+	def test_pyright_counts_only_fork_lines(self) -> None:
+		def error(file: str, line: int) -> dict[str, object]:
+			return {"file": file, "severity": "error", "range": {"start": {"line": line - 1}}}
+
+		diagnostics = [
+			error("/r/app/new.py", 2),
+			error("/r/app/old.py", 6),
+			error("/r/app/old.py", 7),
+			error("/r/app/upstream.py", 1),
+			{"file": "/r/app/old.py", "severity": "error"},
+		]
+		output = json.dumps({"generalDiagnostics": diagnostics})
+		self.assertEqual(ratchet.pyright_errors(run(output, 1), tests=False, fork=fork()), 2)
+		self.assertEqual(ratchet.pyright_errors(run(output, 1), tests=False), 5)
+
+	def test_line_findings_count_only_fork_lines(self) -> None:
+		vulture = "app/new.py:1: unused variable 'a' (60% confidence)\napp/old.py:7: unused function 'k'\n"
+		self.assertEqual(ratchet.vulture_findings(run(vulture, 3), fork()), 1)
+		tsc = "app/public/js/a.js(3,1): error TS2304: x\napp/public/js/a.js(4,1): error TS2304: y\n"
+		self.assertEqual(ratchet.tsc_errors(run(tsc, 2), fork()), 1)
+		biome = "::error title=x,file=app/public/js/a.js,line=3,col=1::x\n::warning file=b.js,line=3::y\n"
+		self.assertEqual(ratchet.biome_findings(run(biome, 1), fork()), 1)
+
+	def test_completeness_counts_only_the_fork_modules_exported_symbols(self) -> None:
+		def symbol(name: str, known: bool, exported: bool = True) -> dict[str, object]:
+			return {"name": name, "isTypeKnown": known, "isExported": exported}
+
+		symbols = [
+			symbol("app.new.a", True),
+			symbol("app.new.b", False),
+			symbol("app.new._c", False, exported=False),
+			symbol("app.old.f", False),
+			symbol("app.app.doctype.store.store.Store", True),
+			symbol("app.newer.x", False),
+		]
+		output = json.dumps({"typeCompleteness": {"completenessScore": 0.1, "symbols": symbols}})
+		self.assertEqual(ratchet.type_completeness(run(output, 1), fork()), 66.6667)
+		empty = json.dumps({"typeCompleteness": {"symbols": [symbol("app.old.f", False)]}})
+		self.assertEqual(ratchet.type_completeness(run(empty, 1), fork()), 100.0)
+		with self.assertRaises(ratchet.ToolFailed):
+			ratchet.type_completeness(run(output, 2), fork())
+
+	def test_scans_read_only_fork_lines_and_fork_doctypes(self) -> None:
+		lines = fork()
+		text = "\n".join(f"x{number}  # noqa" for number in range(1, 13))
+		self.assertEqual(ratchet.owned_text("app/old.py", text, lines).count("noqa"), 3)
+		self.assertEqual(ratchet.owned_text("app/new.py", text, lines), text)
+		self.assertEqual(ratchet.owned_text("app/upstream.py", text, lines), "")
+		paths = ["app/app/doctype/store/store.py", "app/app/doctype/upstream/upstream.py"]
+		self.assertEqual(ratchet.doctype_test_gaps(paths), 2)
+		self.assertEqual(ratchet.doctype_test_gaps(paths, lines.added()), 1)
+
+	def test_forklines_files_and_a_fork_scan_through_main(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			root = Path(folder)
+
+			def git(*args: str) -> str:
+				return subprocess.run(
+					["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", folder, *args],
+					capture_output=True,
+					check=True,
+					text=True,
+				).stdout.strip()
+
+			git("init", "-q")
+			(root / "up.py").write_text("a = 1  # noqa\nb = 2\n")
+			git("add", "up.py")
+			git("commit", "-q", "-m", "upstream")
+			base = git("rev-parse", "HEAD")
+			(root / "up.py").write_text("a = 1  # noqa\nb = 3  # noqa\n")
+			(root / "ours.py").write_text("c = 1  # TODO later\n")
+			git("add", "up.py", "ours.py")
+			git("commit", "-q", "-m", "fork")
+			lines, scanned = root / "lines.json", root / "scan.json"
+			with redirect_stdout(io.StringIO()) as output:
+				self.assertEqual(ratchet.main(["forklines", folder, base, str(lines)]), 0)
+				self.assertEqual(ratchet.main(["files", str(lines), ".py", "added"]), 0)
+				self.assertEqual(ratchet.main(["scan", folder, str(scanned), str(lines)]), 0)
+			self.assertEqual(output.getvalue(), "ours.py\n")
+			self.assertEqual(ratchet.read_fork(lines).lines, {"ours.py": None, "up.py": frozenset({2})})
+			counts = json.loads(scanned.read_text())
+			self.assertEqual((counts["suppressions"], counts["todo_unlinked"]), (1, 1))
+
+	def test_coverage_misses_count_only_on_fork_lines(self) -> None:
+		report: dict[str, object] = {
+			"files": {
+				"../apps/app/app/new.py": {"missing_lines": [7], "missing_branches": []},
+				"/b/apps/app/app/old.py": {
+					"missing_lines": [5, 7],
+					"missing_branches": [[11, 14], [3, 4], [-1]],
+				},
+				"../apps/app/app/upstream.py": {"missing_lines": [1], "missing_branches": [[1, 2]]},
+				"../apps/other/app/new.py": {"missing_lines": [1]},
+			}
+		}
+		missed = ratchet.missed_fork_lines(report, Path("/b/sites"), Path("/b/apps/app"), fork())
+		self.assertEqual(missed, ["app/new.py:7", "app/old.py:5", "app/old.py:11"])
+		with tempfile.TemporaryDirectory() as folder:
+			path, lines = Path(folder) / "coverage.json", Path(folder) / "lines.json"
+			path.write_text(json.dumps(report))
+			lines.write_text(json.dumps({"root": "/r", "lines": {"app/new.py": None}}))
+			with redirect_stdout(io.StringIO()) as output:
+				self.assertEqual(
+					ratchet.main(["forkcoverage", str(path), "/b/sites", "/b/apps/app", str(lines)]), 1
+				)
+			self.assertIn("UNCOVERED app/new.py:7", output.getvalue())
+			path.write_text(json.dumps({"files": {}}))
+			with redirect_stdout(io.StringIO()):
+				self.assertEqual(
+					ratchet.main(["forkcoverage", str(path), "/b/sites", "/b/apps/app", str(lines)]), 0
+				)
+		with self.assertRaises(ratchet.ToolFailed):
+			ratchet.missed_fork_lines({"files": []}, Path("/b/sites"), Path("/b/apps/app"), fork())
+
+	def test_failures_lists_failed_and_errored_cases_across_documents(self) -> None:
+		document = '<?xml version="1.0"?>\n<testsuites><testsuite>{}</testsuite></testsuites>\n'
+		passed = '<testcase classname="m.A" name="test_ok"/>'
+		failed = '<testcase classname="m.A" name="test_bad"><failure/></testcase>'
+		errored = '<testcase classname="n.B" name="test_err"><error/></testcase>'
+		text = document.format(passed + failed) + document.format(errored)
+		self.assertEqual(ratchet.junit_failures(text), ["m.A.test_bad", "n.B.test_err"])
+		with self.assertRaises(ratchet.ToolFailed):
+			ratchet.junit_failures("<testsuite>")
+		with tempfile.TemporaryDirectory() as folder:
+			path = Path(folder) / "junit.xml"
+			path.write_text(text)
+			with redirect_stdout(io.StringIO()) as output:
+				self.assertEqual(ratchet.main(["failures", str(path)]), 0)
+			self.assertEqual(output.getvalue(), "m.A.test_bad\nn.B.test_err\n")
+
+	def test_measure_dir_without_fork_lines_is_measured_whole(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			self.assertIsNone(ratchet.load_fork(Path(folder)))
+			(Path(folder) / ratchet.FORK_LINES).write_text('{"root": "/r", "lines": {"a.py": "x"}}')
+			with self.assertRaises(ratchet.ToolFailed):
+				ratchet.load_fork(Path(folder))
 
 
 class Judging(unittest.TestCase):

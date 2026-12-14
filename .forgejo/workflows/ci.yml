@@ -26,5 +26,8 @@ jobs:
           echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
           apt-get update -qq && apt-get install -y -qq --no-install-recommends git nodejs >/dev/null
       - uses: https://code.forgejo.org/actions/checkout@v4
+        # The whole history, so a soft fork's tools/ci.sh UPSTREAM_BASE is in the checkout (fork mode diffs against it).
+        with:
+          fetch-depth: 0
       - name: Lint, install, migrate, tests with coverage, uninstall
         run: bash tools/ci.sh

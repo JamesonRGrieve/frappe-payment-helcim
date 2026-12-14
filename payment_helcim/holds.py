@@ -13,7 +13,6 @@ import frappe
 from frappe import _
 from frappe.integrations.utils import create_request_log
 from frappe.utils import flt, get_url
-
 from payment_helcim import helcim_client
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import (
 	SESSION_CACHE_PREFIX,
@@ -23,7 +22,6 @@ from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings impor
 
 if TYPE_CHECKING:
 	from frappe.integrations.doctype.integration_request.integration_request import IntegrationRequest
-
 	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
 
 SERVICE_NAME = "Helcim Hold"
@@ -62,7 +60,7 @@ def start(settings: HelcimSettings, **request: Unpack[HoldRequest]) -> str:
 
 def pending(request_name: str, user: str) -> tuple[IntegrationRequest, dict[str, Any], HelcimSettings]:
 	"""The hold request `user` may authorise, its data and its gateway settings."""
-	log = cast("IntegrationRequest", frappe.get_doc("Integration Request", request_name))
+	log = frappe.get_doc("Integration Request", request_name)
 	if log.integration_request_service != SERVICE_NAME:
 		raise frappe.DoesNotExistError
 	data = frappe.parse_json(log.data)

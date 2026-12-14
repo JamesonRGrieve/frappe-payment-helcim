@@ -30,7 +30,8 @@
 # Copied from frappe-payment-moneris's tools/ci.sh (b29b9b5) and extended for the App Map's rule 20.
 #
 # A copy sets only the knobs below (APP, MODULE, PREFIX, SITE, DEPS, RUNTIME_PIP, TEST_PIP, PURE_TESTS, SETUP_HOOK,
-# FIXTURE_GEN) and changes nothing else.
+# FIXTURE_GEN, and the soft-fork knobs UPSTREAM_BASE, LINT_PATHS, FRONTEND_DIR, KNOWN_UPSTREAM_FAILURES) and changes
+# nothing else.
 #
 # usage (in the job container, from the checkout): bash tools/ci.sh
 {
@@ -68,6 +69,27 @@ SETUP_HOOK=
 # fixtures it generates into <dir> under their tracked names; any of them that differs from $APP/fixtures/ fails the
 # gate with FIXTURE_DRIFT (rc 2). The checkout is read-only, so a generator never writes in place here.
 FIXTURE_GEN=
+# The upstream commit a soft fork sits on (its merge-base with upstream), or empty for an app of our own, measured
+# whole. Set, the ratchets measure only the fork's own lines, `git diff -U0 <UPSTREAM_BASE>..HEAD` (tools/ratchet.py,
+# fork mode; operator, 2026-12-14: "only diffed code gets checked"): every line of a file the fork added and the
+# added or changed lines of an upstream file it modified; type completeness scores the modules the fork added, and
+# doctype test gaps count the doctypes it added. Every test still runs, upstream's included, and the test count is the
+# whole run's. It moves only in the commit that merges upstream, to the new merge-base. A fork's workflow checks out
+# with fetch-depth 0 so the base is in the history. Proven in frappe-webshop 993a2a43 (as FORK_BASE). The coverage
+# floor then holds for the fork's own lines in the app's measured modules, and only the patches the fork added need
+# a test.
+UPSTREAM_BASE=
+# The repo-relative Python files lint checks, or empty for every tracked file. A soft fork lists the files it wrote:
+# upstream formats with its own ruff settings and release.
+LINT_PATHS=()
+# A repo-relative frontend directory built with `yarn install --frozen-lockfile && yarn build` in the bench's copy of
+# the app (the checkout is read-only), or empty for none; a failed build fails the gate (FRONTEND_BUILD_FAILED, rc 2).
+# For a fork whose Vue frontend builds only beside apps/frappe (frappe-crm f6c511f).
+FRONTEND_DIR=
+# Upstream tests that also fail at upstream's own base, one "<module>.<Class>.<test> <evidence>" per entry (evidence:
+# the upstream commit and the failing run), or empty. A listed test may fail without failing the gate and is printed as
+# KNOWN_UPSTREAM_FAILURE; an unlisted failure stands. For a soft fork only; never for an app's own tests.
+KNOWN_UPSTREAM_FAILURES=()
 # --------------------------------------------------------------------------------------------------------------------
 BENCH_DIR=/home/frappe/frappe-bench
 DB_ROOT_PASSWORD=ci-root
@@ -78,6 +100,7 @@ LOG="$BENCH_DIR/$APP-tests.log"
 RUFF_VERSION=0.17.4
 BASEDPYRIGHT_VERSION=1.40.2
 VULTURE_VERSION=2.16
+TYPES_BOTO3_VERSION=1.44.23
 VULTURE_MIN_CONFIDENCE=80
 PNPM_VERSION=12.29.0
 # The ratchet's tool outputs and verdicts, and the bench's own Python (3.14) that runs tools/ratchet.py.
@@ -206,12 +229,24 @@ prefixed_singles() {
 
 step lint
 limit 300 "ruff venv" bash -c "python3 -m venv /tmp/lint && /tmp/lint/bin/pip install --quiet 'ruff==$RUFF_VERSION'"
-(cd "$ROOT" && tracked '*.py' | xargs -0 /tmp/lint/bin/ruff format --check --no-cache &&
-	tracked '*.py' | xargs -0 /tmp/lint/bin/ruff check --no-cache)
+lint_files=('*.py')
+[ "${#LINT_PATHS[@]}" -eq 0 ] || lint_files=("${LINT_PATHS[@]}")
+(cd "$ROOT" && tracked "${lint_files[@]}" | xargs -0 /tmp/lint/bin/ruff format --check --no-cache &&
+	tracked "${lint_files[@]}" | xargs -0 /tmp/lint/bin/ruff check --no-cache)
 rm -rf "$QUALITY" && mkdir -p "$QUALITY"
 (cd "$ROOT/tools" && limit 120 "ratchet tests" "$BENCH_DIR/env/bin/python" -m unittest discover -s . -p 'test_*.py') ||
 	{ echo "RATCHET_SELF_TEST failed"; exit 2; }
-limit 120 "ratchet scan" $RATCHET scan "$ROOT" "$QUALITY/scan.json" || { echo "RATCHET_SCAN failed"; exit 2; }
+# UPSTREAM_BASE writes the fork's own lines (fork-lines.json in the measure dir, which turns on ratchet.py's fork mode
+# for every metric), and the scans read only those.
+scan_fork=()
+if [ -n "$UPSTREAM_BASE" ]; then
+	limit 120 "fork lines" $RATCHET forklines "$ROOT" "$UPSTREAM_BASE" "$QUALITY/fork-lines.json" ||
+		{ echo "RATCHET_UPSTREAM_BASE $UPSTREAM_BASE: no diff from it (is it in the checkout's history?)"; exit 2; }
+	scan_fork=("$QUALITY/fork-lines.json")
+	echo "fork lines: $($RATCHET files "$QUALITY/fork-lines.json" "" all | wc -l) files since $UPSTREAM_BASE"
+fi
+limit 120 "ratchet scan" $RATCHET scan "$ROOT" "$QUALITY/scan.json" "${scan_fork[@]}" ||
+	{ echo "RATCHET_SCAN failed"; exit 2; }
 echo "scan: $(cat "$QUALITY/scan.json")"
 if [ -n "$FIXTURE_GEN" ]; then
 	rm -rf /tmp/fixtures-gen && mkdir -p /tmp/fixtures-gen
@@ -311,22 +346,59 @@ done
 # The image keeps its built assets beside sites/ (a volume); email rendering reads sites/assets/assets.json.
 as_frappe "ln -sfn $BENCH_DIR/assets sites/assets"
 
+# FRONTEND_DIR builds the app's frontend in the bench's copy of the app, as the bench's user: a Vue frontend that
+# resolves ../../frappe builds only beside apps/frappe (crm-ci-1: UNLOADABLE_DEPENDENCY from a copy outside the bench).
+# The build writes into the copy, never the checkout.
+if [ -n "$FRONTEND_DIR" ]; then
+	step frontend
+	echo "node $(as_frappe "node --version" 2>/dev/null || echo missing), yarn $(as_frappe "yarn --version" 2>/dev/null || echo missing)"
+	frappe_limit 900 "yarn install" "cd apps/$APP/$FRONTEND_DIR && yarn install --frozen-lockfile --silent" ||
+		{ echo "FRONTEND_BUILD_FAILED yarn install"; exit 2; }
+	frappe_limit 1200 "yarn build" "cd apps/$APP/$FRONTEND_DIR && NODE_OPTIONS=--max-old-space-size=3072 yarn build" ||
+		{ echo "FRONTEND_BUILD_FAILED yarn build"; exit 2; }
+	echo "frontend: built"
+fi
+
 step ratchets
 # Python: every module the app ships and its tools, tests included, resolving frappe and erpnext from the bench's own
 # environment; then the share of public symbols with a known type (--verifytypes needs the package's py.typed).
-limit 300 "quality venv" bash -c "python3 -m venv /tmp/types && /tmp/types/bin/pip install --quiet 'basedpyright==$BASEDPYRIGHT_VERSION' 'vulture==$VULTURE_VERSION'"
+# types-boto3[s3] types the boto3 S3 client for apps that use it; type checking only, never installed in the bench.
+limit 300 "quality venv" bash -c "python3 -m venv /tmp/types && /tmp/types/bin/pip install --quiet 'basedpyright==$BASEDPYRIGHT_VERSION' 'vulture==$VULTURE_VERSION' 'types-boto3[s3]==$TYPES_BOTO3_VERSION'"
 [ -f "$ROOT/$APP/py.typed" ] || { echo "RATCHET_NO_PY_TYPED $APP/py.typed is missing"; exit 2; }
 cd "$ROOT"
-measure basedpyright 900 /tmp/types/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" --outputjson
+# UPSTREAM_BASE hands basedpyright, vulture, tsc and Biome the fork's files only (an added file whole, a modified
+# upstream file for its changed lines: ratchet.py counts only findings on fork lines), and type-coverage the desk
+# scripts the fork added. verifytypes still reads the package; ratchet.py scores the fork's added modules.
+fork_py=() fork_js=() fork_js_added=()
+if [ -n "$UPSTREAM_BASE" ]; then
+	mapfile -t fork_py < <($RATCHET files "$QUALITY/fork-lines.json" .py all)
+	mapfile -t fork_js < <($RATCHET files "$QUALITY/fork-lines.json" .js all)
+	mapfile -t fork_js_added < <($RATCHET files "$QUALITY/fork-lines.json" .js added)
+	echo "fork: ${#fork_py[@]} Python files, ${#fork_js[@]} desk scripts (${#fork_js_added[@]} added)"
+fi
+# fork_tsconfig <out> <file…>: the reference tsconfig narrowed to the frappe types and the given scripts.
+fork_tsconfig() {
+	local out="$1" list="\"$ROOT/tools/types/*.d.ts\"" file
+	shift
+	for file in "$@"; do list+=", \"$ROOT/$file\""; done
+	printf '{"extends": "%s", "include": [%s], "exclude": []}\n' "$ROOT/tools/js/tsconfig.json" "$list" > "$out"
+}
+measure basedpyright 900 /tmp/types/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" --outputjson "${fork_py[@]}"
 measure verifytypes 900 /tmp/types/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" \
 	--verifytypes "$APP" --ignoreexternal --outputjson
-# Not through xargs, which turns vulture's own status (3: findings) into 123.
-measure vulture 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.py' |
+if [ -n "$UPSTREAM_BASE" ]; then
+	measure vulture 300 /tmp/types/bin/vulture --min-confidence "$VULTURE_MIN_CONFIDENCE" "${fork_py[@]}"
+else
+	# Not through xargs, which turns vulture's own status (3: findings) into 123.
+	measure vulture 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.py' |
 	{ mapfile -d '' files; /tmp/types/bin/vulture --min-confidence $VULTURE_MIN_CONFIDENCE \"\${files[@]}\"; }"
+fi
+js_present="$(tracked '*.js' | tr -d '\0')"
+[ -z "$UPSTREAM_BASE" ] || js_present="${fork_js[*]}"
 # JavaScript: Frappe's desk loads form and report scripts as plain .js, so they stay .js and are checked as strict
 # TypeScript through JSDoc. The tools come from tools/js/package.json (exact pins) and its pnpm lock, into /tmp/js:
 # the checkout is read-only. An app with no desk script measures nothing there and scores its best.
-if [ -n "$(tracked '*.js' | tr -d '\0')" ]; then
+if [ -n "$js_present" ]; then
 	node_dir="$(su frappe -s /bin/bash -lc 'dirname "$(command -v node)"')"
 	export PATH="$node_dir:$PATH"
 	limit 300 "pnpm" npm install --global --prefix /tmp/pnpm --no-audit --no-fund --silent "pnpm@$PNPM_VERSION"
@@ -339,10 +411,22 @@ if [ -n "$(tracked '*.js' | tr -d '\0')" ]; then
 		limit 600 "js tools" /tmp/pnpm/bin/pnpm install --dir /tmp/js --ignore-scripts --silent
 		no_lock=1
 	fi
-	measure tsc 300 /tmp/js/node_modules/.bin/tsc -p "$ROOT/tools/js/tsconfig.json" --pretty false
-	measure type-coverage 300 /tmp/js/node_modules/.bin/type-coverage -p "$ROOT/tools/js/tsconfig.json" --strict --json-output
-	measure biome 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.js' |
+	if [ -n "$UPSTREAM_BASE" ]; then
+		fork_tsconfig /tmp/js/tsconfig.fork.json "${fork_js[@]}"
+		measure tsc 300 /tmp/js/node_modules/.bin/tsc -p /tmp/js/tsconfig.fork.json --pretty false
+		if [ "${#fork_js_added[@]}" -gt 0 ]; then
+			fork_tsconfig /tmp/js/tsconfig.added.json "${fork_js_added[@]}"
+			measure type-coverage 300 /tmp/js/node_modules/.bin/type-coverage -p /tmp/js/tsconfig.added.json --strict --json-output
+		else
+			echo '{"correctCount": 0, "totalCount": 0}' > "$QUALITY/type-coverage.out"; echo 0 > "$QUALITY/type-coverage.rc"
+		fi
+		measure biome 300 /tmp/js/node_modules/.bin/biome lint --reporter=github --error-on-warnings "${fork_js[@]}"
+	else
+		measure tsc 300 /tmp/js/node_modules/.bin/tsc -p "$ROOT/tools/js/tsconfig.json" --pretty false
+		measure type-coverage 300 /tmp/js/node_modules/.bin/type-coverage -p "$ROOT/tools/js/tsconfig.json" --strict --json-output
+		measure biome 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.js' |
 	{ mapfile -d '' files; /tmp/js/node_modules/.bin/biome lint --reporter=github --error-on-warnings \"\${files[@]}\"; }"
+	fi
 else
 	for name in tsc biome; do : > "$QUALITY/$name.out"; echo 0 > "$QUALITY/$name.rc"; done
 	echo '{"correctCount": 0, "totalCount": 0}' > "$QUALITY/type-coverage.out"; echo 0 > "$QUALITY/type-coverage.rc"
@@ -434,6 +518,25 @@ frappe_limit 3600 "run-tests" "bench --site $SITE run-tests --app $APP --coverag
 rc=${PIPESTATUS[0]}
 set -e
 grep -q '^STEP_TIMEOUT ' "$LOG" && exit 10
+# KNOWN_UPSTREAM_FAILURES: when the site run failed, its JUnit report's failing tests are read; if there are some and
+# every one is listed, each is printed with its evidence and the run counts as passed. Anything else stands.
+if [ "$rc" != 0 ] && [ "${#KNOWN_UPSTREAM_FAILURES[@]}" -gt 0 ] && [ -s "$JUNIT" ]; then
+	mapfile -t failed < <($RATCHET failures "$JUNIT")
+	unlisted=0
+	for test in "${failed[@]}"; do
+		evidence=""
+		for known in "${KNOWN_UPSTREAM_FAILURES[@]}"; do
+			[ "${known%% *}" = "$test" ] && evidence="${known#* }"
+		done
+		if [ -n "$evidence" ]; then
+			echo "KNOWN_UPSTREAM_FAILURE $test ($evidence)"
+		else
+			echo "UNLISTED_FAILURE $test"
+			unlisted=1
+		fi
+	done
+	[ "${#failed[@]}" -gt 0 ] && [ "$unlisted" = 0 ] && rc=0
+fi
 # A run that discovered nothing exits 0 too: it only counts if tests ran, and every test defined in the tree ran.
 grep -Eq "^Ran [1-9][0-9]* " "$LOG" || { echo "NO_TESTS_RAN"; rc=3; }
 test_dirs=("$APP")
@@ -466,6 +569,11 @@ done
 # tracked test file: <app>.patches.<…>.<module>.
 mapfile -t PATCHES < <(cd "$ROOT" && tracked "$APP" | grep -z '/patches/.*\.py$' | grep -zv '/__init__\.py$' |
 	tr '\0' '\n' | sed 's/\.py$//; s#/#.#g')
+# UPSTREAM_BASE: only the patches the fork added are its own to test (upstream's are upstream's).
+if [ -n "$UPSTREAM_BASE" ]; then
+	mapfile -t PATCHES < <($RATCHET files "$QUALITY/fork-lines.json" .py added | grep '/patches/' |
+		grep -v '/__init__\.py$' | sed 's/\.py$//; s#/#.#g')
+fi
 for patch in "${PATCHES[@]}"; do
 	(cd "$ROOT" && tracked "${test_dirs[@]}" | grep -z '/test_[^/]*\.py$' | xargs -0r grep -qF "$patch") ||
 		{ echo "PATCH_UNTESTED $patch"; [ "$rc" = 0 ] && rc=4; }
@@ -478,9 +586,21 @@ coverage_cmd="../env/bin/python -m coverage report --rcfile=.coveragerc"
 if [ -n "$PURE_TESTS" ]; then
 	coverage_cmd="../env/bin/python -m coverage combine --append --rcfile=.coveragerc --data-file=.coverage .coverage.pure && $coverage_cmd"
 fi
-if ! as_frappe "cd sites && $coverage_cmd"; then
-	echo "COVERAGE_BELOW_100"
-	[ "$rc" = 0 ] && rc=6
+if [ -z "$UPSTREAM_BASE" ]; then
+	if ! as_frappe "cd sites && $coverage_cmd"; then
+		echo "COVERAGE_BELOW_100"
+		[ "$rc" = 0 ] && rc=6
+	fi
+else
+	# UPSTREAM_BASE: the report is printed for the log, and the floor holds for the fork's own lines: no measured line
+	# of a file the fork added, and no changed line of an upstream file, may be missed, nor a branch leaving one.
+	as_frappe "cd sites && $coverage_cmd --fail-under=0 && ../env/bin/python -m coverage json --rcfile=.coveragerc \
+		--fail-under=0 -q -o $BENCH_DIR/sites/coverage-fork.json" || { echo "COVERAGE_REPORT_FAILED"; exit 2; }
+	if ! $RATCHET forkcoverage "$BENCH_DIR/sites/coverage-fork.json" "$BENCH_DIR/sites" "$BENCH_DIR/apps/$APP" \
+		"$QUALITY/fork-lines.json"; then
+		echo "COVERAGE_BELOW_100 on fork lines"
+		[ "$rc" = 0 ] && rc=6
+	fi
 fi
 
 # The desk for a browser check, only when runner-ci.sh asks with DESK_PORT and the suite passed: the app's seed

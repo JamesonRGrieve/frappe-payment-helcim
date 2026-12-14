@@ -1,0 +1,4 @@
+# The gate tools (ratchet.py and its tests) are copied verbatim into every app, so they are linted and formatted at
+# one width whatever the app's own line-length; everything else comes from the app's pyproject.toml.
+extend = "../pyproject.toml"
+line-length = 110

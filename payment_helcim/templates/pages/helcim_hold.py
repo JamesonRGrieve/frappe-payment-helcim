@@ -5,7 +5,6 @@ preauthorisation for the request's own amount, which is read from the request, n
 import frappe
 from frappe import _
 from frappe.utils import fmt_money
-
 from payment_helcim import helcim_client, holds
 
 no_cache = 1

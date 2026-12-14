@@ -10,13 +10,11 @@ from typing import TYPE_CHECKING, cast
 import frappe
 from frappe import _
 from frappe.utils import now_datetime
-
 from payment_helcim import helcim_client
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import GATEWAY_PREFIX, SERVICE_NAME
 
 if TYPE_CHECKING:
 	from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
-
 	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
 
 PAYABLE_STATUSES = ("Requested", "Initiated", "Partially Paid")
@@ -28,7 +26,7 @@ def payable_request(name: str) -> tuple[PaymentRequest, HelcimSettings]:
 	"""The submitted, unpaid Payment Request ``name`` and its Helcim Settings, or a 404/validation error."""
 	if not frappe.db.exists("Payment Request", name):
 		raise frappe.DoesNotExistError
-	request = cast("PaymentRequest", frappe.get_doc("Payment Request", name))
+	request = frappe.get_doc("Payment Request", name)
 	gateway = request.payment_gateway or ""
 	if request.docstatus != 1 or not gateway.startswith(GATEWAY_PREFIX):
 		frappe.throw(_("This payment request cannot be paid with Helcim."))
@@ -112,7 +110,7 @@ def webhook(gateway: str) -> dict[str, bool]:
 	):
 		if str(json.loads(log.output or "{}").get("transaction_id")) == transaction_id:
 			if frappe.db.get_value("Payment Request", log.reference_docname, "status") in PAYABLE_STATUSES:
-				settle(cast("PaymentRequest", frappe.get_doc("Payment Request", log.reference_docname)))
+				settle(frappe.get_doc("Payment Request", log.reference_docname))
 				frappe.db.commit()
 			return {"ok": True}
 	frappe.log_error(
@@ -128,7 +126,7 @@ def refund(payment_request: str) -> dict[str, object]:
 	refunds need the transaction's batch closed (same-day: reverse in the Helcim dashboard). The
 	accounting reversal (a return Payment Entry) stays a deliberate manual step in ERPNext."""
 	frappe.only_for(("Accounts Manager", "System Manager"))
-	request = cast("PaymentRequest", frappe.get_doc("Payment Request", payment_request))
+	request = frappe.get_doc("Payment Request", payment_request)
 	log = frappe.get_all(
 		"Integration Request",
 		filters={

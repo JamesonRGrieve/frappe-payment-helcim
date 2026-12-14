@@ -10,15 +10,26 @@ once, in the tier that measured it. A metric at its best value (0, or 100%) is l
 
     ratchet.py check <phase> <measure dir> <baseline> <verdict file>   judge one phase's metrics, append the verdicts
     ratchet.py final <verdict file> <baseline>                          after the last phase: fail on stale baselines
-    ratchet.py scan <root> <out file>                                   the source-scan metrics, from tracked files
+    ratchet.py scan <root> <out file> [<fork lines>]                    the source-scan metrics, from tracked files
+    ratchet.py forklines <root> <base> <out file>                       a fork's own lines: its diff against base
+    ratchet.py files <fork lines> <suffix> <all|added>                  the fork's files with that suffix, one a line
+    ratchet.py forkcoverage <coverage json> <cwd> <app dir> <fork lines> fail on a fork line coverage missed
+    ratchet.py failures <junit file>                                    the failing tests, <classname>.<name> a line
 
 The measure dir holds each tool's raw output, under the names in METRICS; this script parses it, so the parsing is
 unit-tested (tools/test_ratchet.py) and every tool's own exit status is checked against what it reported.
+
+Fork mode (a soft fork of an upstream app; operator, 2026-12-14: "only diffed code gets checked"): with a
+fork-lines.json in the measure dir, written by `forklines` from `git diff -U0 <base> HEAD`, every per-finding metric
+counts only the findings on the fork's own lines (every line of a file the fork added, the added or changed lines of
+an upstream file it modified), type completeness counts only the public symbols of the modules the fork added, and
+the scans read only those lines and only the doctypes the fork added. Upstream's untouched code is never measured.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -116,24 +127,178 @@ def is_test_path(path: str) -> bool:
 	return "tests" in parts or Path(path).name.startswith("test_")
 
 
-def pyright_errors(run: ToolRun, tests: bool) -> int:
+# ---- fork mode: a soft fork measures only its own lines ---------------------------------------------------------
+FORK_LINES = "fork-lines.json"
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+@dataclass(frozen=True)
+class Fork:
+	"""The fork's own lines: repo-relative path → its added or changed line numbers, or None for a file it added."""
+
+	root: str
+	lines: dict[str, frozenset[int] | None]
+
+	def relative(self, path: str) -> str:
+		prefix = self.root.rstrip("/") + "/"
+		return path[len(prefix) :] if path.startswith(prefix) else path.removeprefix("./")
+
+	def owns(self, path: str, line: int | None) -> bool:
+		"""Whether a finding at `path` (absolute or repo-relative) and 1-based `line` is on a fork line."""
+		relative = self.relative(path)
+		if relative not in self.lines:
+			return False
+		owned = self.lines[relative]
+		return owned is None or (line is not None and line in owned)
+
+	def added(self) -> list[str]:
+		return sorted(path for path, owned in self.lines.items() if owned is None)
+
+
+def parse_diff(text: str) -> dict[str, list[int] | None]:
+	"""`git diff -U0 --no-renames --diff-filter=AM`: path → the new side's added lines, or None for a new file."""
+	lines: dict[str, list[int] | None] = {}
+	path: str | None = None
+	new = False
+	for line in text.splitlines():
+		if line.startswith("diff --git "):
+			path, new = None, False
+		elif line.startswith("new file mode"):
+			new = True
+		elif line.startswith("+++ "):
+			target = line[4:]
+			path = target[2:] if target.startswith("b/") else None
+			if path is not None:
+				lines[path] = None if new else []
+		elif path is not None and (owned := lines[path]) is not None and (hunk := HUNK.match(line)):
+			start = int(hunk.group(1))
+			count = 1 if hunk.group(2) is None else int(hunk.group(2))
+			owned.extend(range(start, start + count))
+	return lines
+
+
+def fork_lines(root: Path, base: str, out: Path) -> int:
+	diff = subprocess.run(
+		[
+			"git",
+			"-c",
+			"safe.directory=*",
+			"-C",
+			str(root),
+			"diff",
+			"-U0",
+			"--no-renames",
+			"--no-color",
+			"--diff-filter=AM",
+			f"{base}..HEAD",
+		],
+		capture_output=True,
+		check=True,
+		text=True,
+		timeout=120,
+	).stdout
+	out.write_text(json.dumps({"root": str(root), "base": base, "lines": parse_diff(diff)}) + "\n")
+	return 0
+
+
+def read_fork(path: Path) -> Fork:
+	data = _json("fork lines", path.read_text(encoding="utf-8"))
+	root, lines = data.get("root"), data.get("lines")
+	if not isinstance(root, str) or not is_object(lines):
+		raise ToolFailed("fork lines: needs a root and lines")
+	owned: dict[str, frozenset[int] | None] = {}
+	for name, value in lines.items():
+		if value is None:
+			owned[name] = None
+		elif is_array(value) and all(isinstance(item, int) for item in value):
+			owned[name] = frozenset(item for item in value if isinstance(item, int))
+		else:
+			raise ToolFailed(f"fork lines: {name} is not a list of line numbers")
+	return Fork(root, owned)
+
+
+def load_fork(directory: Path) -> Fork | None:
+	"""The measure dir's fork lines, or None for an app measured whole."""
+	path = directory / FORK_LINES
+	return read_fork(path) if path.is_file() else None
+
+
+def fork_files(fork: Fork, suffix: str, which: Literal["all", "added"]) -> list[str]:
+	paths = fork.added() if which == "added" else sorted(fork.lines)
+	return [path for path in paths if path.endswith(suffix)]
+
+
+def missed_fork_lines(report: dict[str, object], cwd: Path, app_dir: Path, fork: Fork) -> list[str]:
+	"""`coverage json`'s missed lines and branches on the fork's own lines, as path:line. A report path is relative to
+	the directory coverage ran in (or absolute) and is matched to the fork's repo-relative paths through the bench's
+	copy of the app. A branch counts when the line it leaves is a fork line."""
+	files = _field("coverage", report, "files")
+	if not is_object(files):
+		raise ToolFailed("coverage: files is not an object")
+	app = os.path.normpath(app_dir)
+	missed: list[str] = []
+	for name, measured in files.items():
+		path = os.path.normpath(name if os.path.isabs(name) else os.path.join(cwd, name))
+		if not path.startswith(app + os.sep) or not is_object(measured):
+			continue
+		relative = path[len(app) + 1 :]
+		lines = measured.get("missing_lines", [])
+		branches = measured.get("missing_branches", [])
+		numbers = {line for line in lines if isinstance(line, int)} if is_array(lines) else set[int]()
+		for branch in branches if is_array(branches) else list[object]():
+			start = branch[0] if is_array(branch) and branch else None
+			if isinstance(start, int):
+				numbers.add(start)
+		missed += [f"{relative}:{line}" for line in sorted(numbers) if fork.owns(relative, line)]
+	return missed
+
+
+def fork_coverage(report: Path, cwd: Path, app_dir: Path, fork: Fork) -> int:
+	missed = missed_fork_lines(_json("coverage", report.read_text(encoding="utf-8")), cwd, app_dir, fork)
+	for place in missed:
+		print(f"UNCOVERED {place}")
+	print(f"fork coverage: {len(missed)} fork lines or branches missed")
+	return 1 if missed else 0
+
+
+def module_name(path: str) -> str:
+	"""app/app/store.py → app.app.store; a package's __init__.py → the package."""
+	return ".".join(Path(path).with_suffix("").parts).removesuffix(".__init__")
+
+
+def diagnostic_line(item: dict[str, object]) -> int | None:
+	"""A basedpyright diagnostic's 1-based start line, if it has one."""
+	start = item.get("range")
+	start = start.get("start") if is_object(start) else None
+	line = start.get("line") if is_object(start) else None
+	return line + 1 if isinstance(line, int) else None
+
+
+def pyright_errors(run: ToolRun, tests: bool, fork: Fork | None = None) -> int:
 	"""basedpyright --outputjson: the error diagnostics in app modules (tests=False) or in test modules."""
 	data = _json("basedpyright", run.output)
 	diagnostics = _field("basedpyright", data, "generalDiagnostics")
 	if not is_array(diagnostics):
 		raise ToolFailed("basedpyright: generalDiagnostics is not a list")
 	errors = [
-		str(item.get("file", ""))
+		(str(item.get("file", "")), diagnostic_line(item))
 		for item in diagnostics
 		if is_object(item) and item.get("severity") == "error"
 	]
 	counted("basedpyright", run, len(errors), FOUND_ONE)
-	return sum(1 for path in errors if is_test_path(path) == tests)
+	return sum(
+		1 for path, line in errors if is_test_path(path) == tests and (fork is None or fork.owns(path, line))
+	)
 
 
-def type_completeness(run: ToolRun) -> float:
-	"""basedpyright --verifytypes --outputjson: the share of the package's public symbols with a known type, in %."""
+def type_completeness(run: ToolRun, fork: Fork | None = None) -> float:
+	"""basedpyright --verifytypes --outputjson: the share of the package's public symbols with a known type, in %.
+	In fork mode, the share among the exported symbols of the modules the fork added."""
 	data = _json("verifytypes", run.output)
+	if fork is not None:
+		if run.status not in CLEAN | FOUND_ONE:
+			raise ToolFailed(f"verifytypes exited {run.status}")
+		return fork_completeness(data, fork)
 	score = _field("verifytypes", data, "typeCompleteness", "completenessScore")
 	if not isinstance(score, int | float):
 		raise ToolFailed("verifytypes: completenessScore is not a number")
@@ -143,18 +308,56 @@ def type_completeness(run: ToolRun) -> float:
 	return percent
 
 
-def vulture_findings(run: ToolRun) -> int:
+def fork_completeness(data: dict[str, object], fork: Fork) -> float:
+	symbols = _field("verifytypes", data, "typeCompleteness", "symbols")
+	if not is_array(symbols):
+		raise ToolFailed("verifytypes: symbols is not a list")
+	modules = tuple(f"{module_name(path)}." for path in fork_files(fork, ".py", "added"))
+	ours = [
+		symbol.get("isTypeKnown") is True
+		for symbol in symbols
+		if is_object(symbol)
+		and symbol.get("isExported") is True
+		and str(symbol.get("name", "")).startswith(modules)
+	]
+	if not ours:
+		return PERFECT_PERCENT
+	return round(sum(ours) * PERFECT_PERCENT / len(ours), COMPLETENESS_PLACES)
+
+
+def owned_findings(lines: list[str], pattern: re.Pattern[str], fork: Fork | None) -> list[str]:
+	"""The findings (one a line) on the fork's own lines; `pattern` captures each finding's path and line."""
+	if fork is None:
+		return lines
+	owned: list[str] = []
+	for line in lines:
+		found = pattern.search(line)
+		if found and fork.owns(found.group(1), int(found.group(2))):
+			owned.append(line)
+	return owned
+
+
+VULTURE_AT = re.compile(r"^(.+?):(\d+): ")
+
+
+def vulture_findings(run: ToolRun, fork: Fork | None = None) -> int:
 	"""vulture: one finding per line."""
 	lines = [line for line in run.output.splitlines() if line.strip()]
-	return counted("vulture", run, len(lines), FOUND_VULTURE)
+	counted("vulture", run, len(lines), FOUND_VULTURE)
+	return len(owned_findings(lines, VULTURE_AT, fork))
 
 
 TSC_ERROR = re.compile(r"\berror TS\d+:")
+TSC_AT = re.compile(r"^(.+?)\((\d+),\d+\): error TS\d+:")
 
 
-def tsc_errors(run: ToolRun) -> int:
+def tsc_errors(run: ToolRun, fork: Fork | None = None) -> int:
 	"""tsc --pretty false: one `error TSnnnn:` per diagnostic."""
-	return counted("tsc", run, len(TSC_ERROR.findall(run.output)), FOUND_TSC)
+	total = counted("tsc", run, len(TSC_ERROR.findall(run.output)), FOUND_TSC)
+	if fork is None:
+		return total
+	errors = [line for line in run.output.splitlines() if TSC_ERROR.search(line)]
+	return len(owned_findings(errors, TSC_AT, fork))
 
 
 def js_type_coverage(run: ToolRun) -> float:
@@ -167,10 +370,14 @@ def js_type_coverage(run: ToolRun) -> float:
 	return PERFECT_PERCENT if total == 0 else round(correct * PERFECT_PERCENT / total, PERCENT_PLACES)
 
 
-def biome_findings(run: ToolRun) -> int:
+BIOME_AT = re.compile(r"\bfile=([^,:]+),line=(\d+)")
+
+
+def biome_findings(run: ToolRun, fork: Fork | None = None) -> int:
 	"""biome lint --reporter=github --error-on-warnings: one `::error` or `::warning` line per diagnostic."""
 	lines = [line for line in run.output.splitlines() if line.startswith(("::error", "::warning"))]
-	return counted("biome", run, len(lines), FOUND_ONE)
+	counted("biome", run, len(lines), FOUND_ONE)
+	return len(owned_findings(lines, BIOME_AT, fork))
 
 
 XML_DECLARATION = re.compile(r"<\?xml[^>]*\?>")
@@ -184,8 +391,22 @@ def junit_testcases(text: str) -> int:
 	return sum(1 for _ in root.iter("testcase"))
 
 
+def junit_failures(text: str) -> list[str]:
+	"""The failed or errored testcases of one report file (every document in it), as <classname>.<name>."""
+	try:
+		root = ElementTree.fromstring(f"<reports>{XML_DECLARATION.sub('', text)}</reports>")
+	except ElementTree.ParseError as error:
+		raise ToolFailed(f"failures: not JUnit XML ({error})") from error
+	return [
+		f"{case.get('classname')}.{case.get('name')}"
+		for case in root.iter("testcase")
+		if case.find("failure") is not None or case.find("error") is not None
+	]
+
+
 def junit_tests(directory: Path) -> int:
-	"""Every <testcase> across the run's JUnit reports (junit-*.xml in the measure dir)."""
+	"""Every <testcase> across the run's JUnit reports (junit-*.xml in the measure dir). The whole suite, in fork
+	mode too: upstream's tests run and count in full."""
 	reports = sorted(directory.glob("junit-*.xml"))
 	if not reports:
 		raise ToolFailed(f"tests: no junit-*.xml in {directory}")
@@ -215,8 +436,8 @@ class Metric:
 	meaning: str
 
 
-def _run(name: str, parse: Callable[[ToolRun], Number]) -> Callable[[Path], Number]:
-	return lambda directory: parse(read_run(directory, name))
+def _run(name: str, parse: Callable[[ToolRun, Fork | None], Number]) -> Callable[[Path], Number]:
+	return lambda directory: parse(read_run(directory, name), load_fork(directory))
 
 
 def _scan(key: str) -> Callable[[Path], Number]:
@@ -228,14 +449,14 @@ METRICS: tuple[Metric, ...] = (
 		"python_type_errors",
 		"decrease",
 		"fast",
-		_run("basedpyright", lambda run: pyright_errors(run, tests=False)),
+		_run("basedpyright", lambda run, fork: pyright_errors(run, tests=False, fork=fork)),
 		"basedpyright --strict errors in the app's own modules and tools",
 	),
 	Metric(
 		"python_test_type_errors",
 		"decrease",
 		"fast",
-		_run("basedpyright", lambda run: pyright_errors(run, tests=True)),
+		_run("basedpyright", lambda run, fork: pyright_errors(run, tests=True, fork=fork)),
 		"basedpyright --strict errors in test modules",
 	),
 	Metric(
@@ -263,7 +484,7 @@ METRICS: tuple[Metric, ...] = (
 		"js_type_coverage",
 		"increase",
 		"fast",
-		_run("type-coverage", js_type_coverage),
+		_run("type-coverage", lambda run, _fork: js_type_coverage(run)),
 		"% of desk-script identifiers with a known type (type-coverage --strict)",
 	),
 	Metric(
@@ -416,18 +637,27 @@ def scan_text(path: str, text: str) -> dict[str, int]:
 	return counts
 
 
-def doctype_test_gaps(paths: Iterable[str]) -> int:
-	"""Doctype folders (doctype/<name>/<name>.py) with no doctype/<name>/test_<name>.py."""
+def doctype_test_gaps(paths: Iterable[str], controllers: Iterable[str] | None = None) -> int:
+	"""Doctype folders (doctype/<name>/<name>.py) with no doctype/<name>/test_<name>.py. With `controllers` (a fork's
+	added files), only those doctypes count; their tests are looked for among all of `paths`."""
 	tracked = set(paths)
 	gaps = 0
-	for path in tracked:
+	for path in tracked if controllers is None else set(controllers):
 		parts = Path(path).parts
 		if len(parts) >= 3 and parts[-3] == "doctype" and parts[-1] == f"{parts[-2]}.py":
 			gaps += str(Path(path).with_name(f"test_{parts[-2]}.py")) not in tracked
 	return gaps
 
 
-def scan(root: Path, out: Path) -> int:
+def owned_text(path: str, text: str, fork: Fork) -> str:
+	"""The fork's own lines of a file: the whole file it added, only its changed lines of an upstream file."""
+	owned = fork.lines.get(path)
+	if owned is None:
+		return text if path in fork.lines else ""
+	return "\n".join(line for number, line in enumerate(text.splitlines(), 1) if number in owned)
+
+
+def scan(root: Path, out: Path, fork: Fork | None = None) -> int:
 	listing = subprocess.run(
 		["git", "-c", "safe.directory=*", "-C", str(root), "ls-files", "-z"],
 		capture_output=True,
@@ -444,11 +674,13 @@ def scan(root: Path, out: Path) -> int:
 	for path in paths:
 		file = root / path
 		if file.is_file():
-			for key, value in scan_text(path, file.read_text(encoding="utf-8", errors="replace")).items():
+			text = file.read_text(encoding="utf-8", errors="replace")
+			if fork is not None:
+				text = owned_text(path, text, fork)
+			for key, value in scan_text(path, text).items():
 				totals[key] += value
-	out.write_text(
-		json.dumps({**totals, "doctype_test_gaps": doctype_test_gaps(paths), "files": len(paths)}) + "\n"
-	)
+	gaps = doctype_test_gaps(paths, None if fork is None else fork.added())
+	out.write_text(json.dumps({**totals, "doctype_test_gaps": gaps, "files": len(paths)}) + "\n")
 	return 0
 
 
@@ -461,6 +693,20 @@ def main(argv: list[str]) -> int:
 				return final(Path(verdicts), Path(baseline))
 			case ["scan", root, out]:
 				return scan(Path(root), Path(out))
+			case ["scan", root, out, lines]:
+				return scan(Path(root), Path(out), read_fork(Path(lines)))
+			case ["forklines", root, base, out]:
+				return fork_lines(Path(root), base, Path(out))
+			case ["files", lines, suffix, ("all" | "added") as which]:
+				for path in fork_files(read_fork(Path(lines)), suffix, which):
+					print(path)
+				return 0
+			case ["forkcoverage", report, cwd, app_dir, lines]:
+				return fork_coverage(Path(report), Path(cwd), Path(app_dir), read_fork(Path(lines)))
+			case ["failures", report]:
+				for test in junit_failures(Path(report).read_text(encoding="utf-8", errors="replace")):
+					print(test)
+				return 0
 			case _:
 				print(__doc__)
 				return EXIT_USAGE

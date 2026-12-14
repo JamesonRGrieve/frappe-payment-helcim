@@ -29,6 +29,10 @@ frappe = ">=16.0.0,<17.0.0"
 typeCheckingMode = "strict"
 pythonVersion = "3.14"
 include = ["payment_helcim", "tools", "tests"]
+# The shared Frappe and ERPNext stubs (tools/types/python, partial stub packages: whatever they leave out is read
+# from frappe's and erpnext's own source). They are the reference's, copied verbatim, so they are not measured here.
+stubPath = "tools/types/python"
+exclude = ["tools/types/python"]
 reportMissingTypeStubs = "error"
 reportUnnecessaryTypeIgnoreComment = "error"
 
@@ -42,6 +46,15 @@ ignore = ["E101", "W191", "E501"]
 # Generated doctype field blocks use DF.Literal["a", "b"]; without this ruff reads the
 # strings as forward references (F722/F821/UP037).
 typing-modules = ["frappe.types.DF"]
+
+[tool.ruff.lint.isort]
+# frappe's TypeExporter writes a controller's TYPE_CHECKING imports as one block sorted as text (frappe.types, the
+# app's own and other apps' doctypes). Keeping frappe, the apps it runs with and this app in one section makes that
+# block pass I001 whatever the app's name. A copy lists its own package and its DEPS apps here.
+section-order = ["future", "standard-library", "third-party", "frappe", "first-party", "local-folder"]
+
+[tool.ruff.lint.isort.sections]
+frappe = ["frappe", "erpnext", "payments", "payment_helcim"]
 
 [tool.ruff.format]
 quote-style = "double"

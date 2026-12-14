@@ -2,9 +2,21 @@
 // Types for the parts of the Frappe v16 desk API that our form and report scripts use. Frappe ships no
 // TypeScript types, and its desk loads form scripts as plain JavaScript, so the gate checks each `.js` file with
 // `tsc --checkJs --strict` against these declarations (Frappe App Testing Standard, type gate). A script that
-// needs more of the API adds it here, typed precisely (no `any`), in the reference copy first.
+// needs more of the API adds it here, typed precisely (no `any`), in the reference copy first. Signatures follow
+// frappe v16.62.2's frappe/public/js (file named beside each group).
 
 type FrappeValue = string | number | boolean | null | undefined;
+
+/** A JSON value, as the server sends it (frm.doc.__onload, frappe.boot, call results). */
+type FrappeJson = FrappeValue | readonly FrappeJson[] | { readonly [key: string]: FrappeJson };
+
+/** A filter value: a plain value, a list for "in", or an [operator, value] pair. */
+type FrappeFilterValue =
+	| FrappeValue
+	| readonly FrappeValue[]
+	| readonly [operator: string, value: FrappeValue | readonly FrappeValue[]];
+
+type FrappeArgs = Record<string, FrappeValue | readonly FrappeValue[] | Readonly<Record<string, FrappeJson>>>;
 
 interface FrappeDoc {
 	readonly doctype: string;
@@ -13,20 +25,65 @@ interface FrappeDoc {
 	readonly [field: string]: FrappeValue | readonly FrappeDoc[];
 }
 
-interface FrappeField {
-	readonly $wrapper: JQuery;
-	readonly df: { readonly fieldname: string; readonly fieldtype: string; readonly label?: string };
+/** A docfield as frappe.meta.get_docfield returns it; `formatter` may be replaced (model/meta.js). */
+interface FrappeDocField {
+	readonly fieldname: string;
+	readonly fieldtype: string;
+	readonly label?: string;
+	readonly options?: string;
+	formatter?: (value: FrappeValue, df: FrappeDocField, options?: Readonly<Record<string, FrappeValue>>, doc?: FrappeDoc) => string;
 }
 
-type FrappeQuery = () => { filters: Record<string, FrappeValue | readonly FrappeValue[]> };
+/** A child table's grid (form/grid.js). */
+interface FrappeGrid {
+	get_selected_children(): FrappeDoc[];
+	refresh(): void;
+}
+
+interface FrappeField {
+	readonly $wrapper: JQuery;
+	readonly df: { readonly fieldname: string; readonly fieldtype: string; readonly label?: string; readonly options?: string };
+	/** Present on Table fields only. */
+	readonly grid?: FrappeGrid;
+}
+
+/** A control made outside a form (page.add_field, ui/page.js:1223). */
+interface FrappeControl extends FrappeField {
+	get_value(): FrappeValue;
+	set_value(value: FrappeValue): Promise<void>;
+}
+
+type FrappeQuery = () => { filters: Record<string, FrappeFilterValue> };
+
+/** frm.dashboard (form/dashboard.js). */
+interface FrappeFormDashboard {
+	add_comment(html: string, colour: string, permanent?: boolean): void;
+	set_headline(html: string, colour?: string, permanent?: boolean): void;
+	set_headline_alert(html: string, colour?: string, permanent?: boolean): void;
+	add_indicator(label: string, colour: string): JQuery;
+	add_section(html: string, label?: string | null, css_class?: string, hidden?: boolean): JQuery;
+	show(): void;
+}
+
+/** frm.call's options form (form/form.js:2148): `doc` runs a controller method on the document. */
+interface FrappeFormCallOptions<T> {
+	readonly method: string;
+	readonly doc?: FrappeDoc;
+	readonly args?: FrappeArgs;
+	readonly freeze?: boolean;
+	readonly freeze_message?: string;
+	readonly callback?: (result: FrappeCallResult<T>) => void;
+}
 
 interface FrappeForm<D extends FrappeDoc = FrappeDoc> {
-	readonly doc: D & { readonly __onload?: Readonly<Record<string, FrappeValue>> };
+	readonly doc: D & { readonly __onload?: Readonly<Record<string, FrappeJson>> };
 	readonly fields_dict: Readonly<Record<string, FrappeField>>;
-	readonly dashboard: {
-		add_comment(html: string, colour: string, permanent?: boolean): void;
-	};
+	readonly dashboard: FrappeFormDashboard;
+	readonly $wrapper: JQuery;
+	readonly perm: readonly { readonly read?: 0 | 1; readonly write?: 0 | 1 }[];
+	readonly script_manager: { trigger(event: string, doctype?: string, name?: string): Promise<void> };
 	is_dirty(): boolean;
+	dirty(): void;
 	readonly doctype: string;
 	is_new(): boolean;
 	get_field(fieldname: string): FrappeField;
@@ -36,75 +93,162 @@ interface FrappeForm<D extends FrappeDoc = FrappeDoc> {
 	set_query(fieldname: string, query: FrappeQuery): void;
 	set_query(fieldname: string, child_table: string, query: FrappeQuery): void;
 	reload_doc(): Promise<void>;
+	call<T>(options: FrappeFormCallOptions<T>): Promise<FrappeCallResult<T>>;
+	call<T>(method: string, args?: FrappeArgs, callback?: (result: FrappeCallResult<T>) => void): Promise<FrappeCallResult<T>>;
+	set_currency_labels(fields: readonly string[], currency: string, parentfield?: string): void;
+	set_df_property(
+		fieldname: string,
+		property: string,
+		value: FrappeValue | readonly FrappeValue[],
+		docname?: string,
+		table_field?: string,
+		table_row_name?: string | null,
+	): void;
+	add_child(fieldname: string, values?: Readonly<Record<string, FrappeValue>>): FrappeDoc;
+	/** form/form.js:1554: a "See on Website" link in the sidebar. */
+	add_web_link(path: string, label?: string): void;
+	disable_save(set_dirty?: boolean): void;
+	enable_save(): void;
+	print_doc(): void;
 }
 
-type FrappeFormEvent<D extends FrappeDoc> = (frm: FrappeForm<D>) => void | Promise<void>;
+type FrappeFormEvent<D extends FrappeDoc> = (frm: FrappeForm<D>, cdt: string, cdn: string) => void | Promise<void>;
 
 interface FrappeCallResult<T> {
 	readonly message: T;
 }
 
+type FrappeSelectOptions = string | readonly string[] | readonly { readonly value: string; readonly label: string }[];
+
 interface FrappeReportFilter {
 	readonly fieldname: string;
 	readonly label: string;
-	readonly fieldtype: "Link" | "Date" | "Select" | "Data" | "Check" | "Int" | "Currency";
-	readonly options?: string;
+	readonly fieldtype:
+		| "Link"
+		| "Date"
+		| "Datetime"
+		| "Select"
+		| "Data"
+		| "Check"
+		| "Int"
+		| "Float"
+		| "Currency"
+		| "MultiSelectList"
+		| "Autocomplete";
+	readonly options?: FrappeSelectOptions;
 	readonly default?: FrappeValue;
 	readonly reqd?: 0 | 1;
+	readonly depends_on?: string;
+	readonly get_query?: FrappeQuery;
 }
 
+/** A query report's view (views/reports/query_report.js). */
 interface FrappeReportView {
 	get_filter(fieldname: string): {
-		readonly df: { options?: string | readonly string[] };
+		readonly df: { options?: FrappeSelectOptions };
 		refresh(): void;
 	};
+	get_filter_value(fieldname: string, warn?: boolean): FrappeValue | readonly FrappeValue[];
+	set_filter_value(fieldname: string | Readonly<Record<string, FrappeValue>>, value?: FrappeValue): Promise<void>;
 }
+
+interface FrappeReportColumn {
+	readonly fieldname: string;
+	readonly fieldtype?: string;
+	readonly label?: string;
+	readonly options?: string;
+}
+
+type FrappeReportRow = Readonly<Record<string, FrappeValue>>;
+
+type FrappeReportFormatter = (
+	value: FrappeValue,
+	row: unknown,
+	column: FrappeReportColumn,
+	data: FrappeReportRow | undefined,
+	default_formatter: (value: FrappeValue, row: unknown, column: FrappeReportColumn, data: FrappeReportRow | undefined) => string,
+) => string;
 
 interface FrappeQueryReport {
 	readonly filters: readonly FrappeReportFilter[];
 	readonly onload?: (report: FrappeReportView) => void;
+	readonly formatter?: FrappeReportFormatter;
+}
+
+/** frappe.ui.Page (ui/page.js). */
+interface FrappePage {
+	readonly main: JQuery;
+	add_field(df: FrappePromptField, parent?: JQuery): FrappeControl;
+	add_inner_button(label: string, action: () => void, group?: string): JQuery;
+	add_action_item(label: string, action: () => void, standard?: boolean): JQuery;
+	set_primary_action(label: string, action: () => void): JQuery;
+}
+
+/** A list view (views/list/list_view.js), as listview_settings.onload receives it. */
+interface FrappeListView {
+	readonly doctype: string;
+	readonly page: FrappePage;
+	get_checked_items(): FrappeDoc[];
+	refresh(): void;
 }
 
 interface FrappeListViewSettings<D extends FrappeDoc = FrappeDoc> {
 	readonly hide_name_column?: boolean;
 	readonly hide_name_filter?: boolean;
+	readonly add_fields?: readonly string[];
+	readonly formatters?: Readonly<Record<string, (value: string | null, df: FrappeDocField, doc: D) => string>>;
 	readonly get_indicator?: (doc: D) => readonly [label: string, colour: string, filter: string] | undefined;
+	readonly onload?: (listview: FrappeListView) => void;
 }
 
 interface FrappePromptField {
 	readonly fieldname: string;
-	readonly label: string;
+	readonly label?: string;
 	readonly fieldtype: string;
-	readonly options?: string;
+	readonly description?: string;
+	readonly options?: FrappeSelectOptions;
 	readonly reqd?: 0 | 1;
 	readonly default?: FrappeValue;
 	readonly depends_on?: string;
+	readonly in_list_view?: 0 | 1;
+	readonly columns?: number;
+	readonly read_only?: 0 | 1;
+	readonly hidden?: 0 | 1;
 	readonly get_query?: FrappeQuery;
 	readonly data?: readonly Record<string, FrappeValue>[];
 	readonly fields?: readonly FrappePromptField[];
 	readonly cannot_add_rows?: boolean;
 	readonly in_place_edit?: boolean;
+	readonly change?: () => void;
 }
 
 interface FrappeCallOptions<T> {
 	readonly method: string;
-	readonly args?: Record<string, FrappeValue | readonly FrappeValue[]>;
+	readonly args?: FrappeArgs;
+	readonly type?: "GET" | "POST";
 	readonly freeze?: boolean;
 	readonly freeze_message?: string;
+	readonly silent?: boolean;
 	readonly callback?: (result: FrappeCallResult<T>) => void;
 	readonly error_handlers?: Readonly<Record<string, (result: FrappeCallResult<unknown>) => void>>;
 }
+
+type FrappeDialogValues = Record<string, FrappeValue | readonly Record<string, FrappeValue>[]>;
 
 interface FrappeDialogOptions {
 	readonly title: string;
 	readonly fields: readonly FrappePromptField[];
 	readonly primary_action_label?: string;
-	readonly primary_action?: (values: Record<string, FrappeValue | readonly Record<string, FrappeValue>[]>) => void;
+	readonly primary_action?: (values: FrappeDialogValues) => void;
 }
 
 interface FrappeDialog {
 	show(): void;
 	hide(): void;
+	set_value(fieldname: string, value: FrappeValue): Promise<void>;
+	get_value(fieldname: string): FrappeValue;
+	get_values(): FrappeDialogValues | undefined;
+	readonly fields_dict: Readonly<Record<string, FrappeControl>>;
 }
 
 interface FrappeMultiSelectDialogOptions<D extends FrappeDoc> {
@@ -116,31 +260,82 @@ interface FrappeMultiSelectDialogOptions<D extends FrappeDoc> {
 	readonly action: (this: { readonly dialog: FrappeDialog }, selections: readonly string[]) => void;
 }
 
+/** new frappe.ui.Scanner (scanner/index.js). */
+interface FrappeScannerOptions {
+	readonly dialog?: boolean;
+	readonly multiple?: boolean;
+	readonly on_scan: (data: { readonly decodedText: string }) => void;
+}
+
+/** frappe.views.calendar[doctype] (views/calendar/calendar.js). */
+interface FrappeCalendarSettings {
+	readonly field_map: Readonly<Record<string, string>>;
+	readonly filters?: readonly FrappePromptField[];
+	readonly get_events_method?: string;
+}
+
+/** frappe.treeview_settings[doctype] (views/treeview.js). */
+interface FrappeTreeViewSettings {
+	readonly onload?: (treeview: { readonly page: FrappePage }) => void;
+}
+
+/** A moment.js date (frappe bundles moment as a global). */
+interface Moment {
+	format(format?: string): string;
+	isBefore(other: Moment | string): boolean;
+	from(other: Moment | string): string;
+}
+
 interface JQuery {
+	readonly length: number;
 	html(markup: string): JQuery;
 	find(selector: string): JQuery;
 	css(props: Readonly<Record<string, string | number>>): JQuery;
 	append(content: JQuery | string): JQuery;
+	prepend(content: JQuery | string): JQuery;
 	empty(): JQuery;
+	remove(): JQuery;
+	parent(): JQuery;
+	is(selector: string): boolean;
+	addClass(classes: string): JQuery;
+	toggleClass(classes: string, state?: boolean): JQuery;
+	toggle(show?: boolean): JQuery;
+	ready(handler: () => void): JQuery;
 	on(event: string, handler: (event: Event) => void): JQuery;
 }
 
 declare const frappe: {
+	boot: Readonly<Record<string, unknown>>;
+	csrf_token: string;
 	ui: {
 		form: {
 			on<D extends FrappeDoc = FrappeDoc>(doctype: string, events: Record<string, FrappeFormEvent<D>>): void;
+			on<D extends FrappeDoc = FrappeDoc>(doctype: string, fieldname: string, handler: FrappeFormEvent<D>): void;
 			MultiSelectDialog: new <D extends FrappeDoc>(options: FrappeMultiSelectDialogOptions<D>) => FrappeDialog;
 		};
 		Dialog: new (options: FrappeDialogOptions) => FrappeDialog;
+		Scanner: new (options: FrappeScannerOptions) => { readonly dialog?: FrappeDialog };
+		make_app_page(options: { readonly parent: HTMLElement; readonly title: string; readonly single_column?: boolean }): FrappePage;
 	};
-	call<T>(method: string, args?: Record<string, FrappeValue | readonly FrappeValue[]>): Promise<FrappeCallResult<T>>;
+	call<T>(method: string, args?: FrappeArgs): Promise<FrappeCallResult<T>>;
 	call<T>(options: FrappeCallOptions<T>): Promise<FrappeCallResult<T>>;
+	/** request.js: resolves with the result's message. */
+	xcall<T>(method: string, args?: FrappeArgs): Promise<T>;
 	datetime: {
 		str_to_user(value: string): string;
 		get_today(): string;
+		now_datetime(): string;
+		system_datetime(as_obj?: false): string;
+		system_datetime(as_obj: true): Moment;
+		comment_when(datetime: string, mini?: boolean): string;
+		get_user_time_fmt(): string;
+		get_user_date_fmt(): string;
 		add_months(date: string, months: number): string;
 		add_days(date: string, days: number): string;
 		month_start(): string;
+	};
+	defaults: {
+		get_user_default(key: string): FrappeValue | readonly string[];
 	};
 	user: {
 		has_role(role: string): boolean;
@@ -149,6 +344,49 @@ declare const frappe: {
 		escape_html(value: string): string;
 		copy_to_clipboard(text: string): void;
 	};
+	db: {
+		get_value<T extends Readonly<Record<string, FrappeValue>>>(
+			doctype: string,
+			filters: string | Readonly<Record<string, FrappeFilterValue>>,
+			fieldname: string | readonly string[],
+		): Promise<FrappeCallResult<T>>;
+		get_list<T extends Readonly<Record<string, FrappeValue>>>(
+			doctype: string,
+			args?: {
+				readonly filters?: Readonly<Record<string, FrappeFilterValue>>;
+				readonly fields?: readonly string[];
+				readonly limit?: number;
+				readonly order_by?: string;
+			},
+		): Promise<T[]>;
+	};
+	model: {
+		with_doctype(doctype: string, callback?: () => void): Promise<void>;
+		get_new_doc(doctype: string, parent_doc?: FrappeDoc, parentfield?: string): FrappeDoc;
+		add_child(parent_doc: FrappeDoc, doctype: string, parentfield: string): FrappeDoc;
+		set_value(doctype: string, name: string, fieldname: string, value: FrappeValue): Promise<void>;
+		clear_doc(doctype: string, name: string): void;
+	};
+	meta: {
+		get_docfield(doctype: string, fieldname: string, name?: string): FrappeDocField;
+	};
+	form: {
+		formatters: {
+			Currency(value: FrappeValue, df?: FrappeDocField, options?: Readonly<Record<string, FrappeValue>>, doc?: FrappeDoc): string;
+		};
+	};
+	router: {
+		slug(name: string): string;
+		on(event: "change", handler: () => void): void;
+	};
+	set_route(...parts: (string | Readonly<Record<string, FrappeValue>>)[]): Promise<void>;
+	get_route(): string[];
+	/** model/create_new.js:407: opens the new form; File opens the uploader instead and returns nothing. */
+	new_doc(doctype: string, opts?: Readonly<Record<string, FrappeValue>>, init_callback?: (doc: FrappeDoc) => void): Promise<void> | undefined;
+	provide(namespace: string): Record<string, unknown>;
+	pages: Record<string, { on_page_load?: (wrapper: HTMLElement) => void }>;
+	views: { calendar: Record<string, FrappeCalendarSettings> };
+	treeview_settings: Record<string, FrappeTreeViewSettings>;
 	query_reports: Record<string, FrappeQueryReport>;
 	listview_settings: Record<string, FrappeListViewSettings>;
 	msgprint(message: string | { readonly title?: string; readonly message: string; readonly indicator?: string }, title?: string): void;
@@ -163,8 +401,22 @@ declare const frappe: {
 	confirm(message: string, on_yes: () => void, on_no?: () => void): void;
 };
 
-declare function $(html: string): JQuery;
+/** The form the desk last opened (form/form.js). */
+declare const cur_frm: FrappeForm;
+
+declare function $(selector: string | Document | HTMLElement): JQuery;
+
+declare function moment(value?: string | Date): Moment;
 
 declare function format_currency(value: number, currency?: string): string;
+
+/** utils/number_format.js:8. */
+declare function flt(value: FrappeValue, precision?: number): number;
+
+/** utils/number_format.js:90. */
+declare function format_number(value: number, format?: string, decimals?: number): string;
+
+/** utils/pretty_date.js:81. */
+declare function comment_when(datetime: string, mini?: boolean): string;
 
 declare function __(text: string, replace?: readonly FrappeValue[], context?: string): string;

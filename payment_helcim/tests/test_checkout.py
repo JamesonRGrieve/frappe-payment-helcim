@@ -6,13 +6,12 @@ settled where the reference's hook leaves the request unpaid, Helcim's signed we
 the card-transaction lookup, and the checkout page."""
 
 import json
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import fmt_money
-
 from payment_helcim import api, helcim_client
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import SESSION_CACHE_PREFIX
 from payment_helcim.templates.pages import helcim_checkout as checkout_page
@@ -210,7 +209,7 @@ class TestCheckout(ERPNextTestSuite):
 	def test_a_guest_is_settled_when_the_hook_leaves_the_request_unpaid(self) -> None:
 		# ERPNext's own Payment Request may have no on_payment_authorized hook; the payment is then recorded here,
 		# as Administrator, since a guest paying an emailed link may not create a Payment Entry.
-		request = cast("PaymentRequest", frappe.get_doc("Payment Request", self.request_name))
+		request = frappe.get_doc("Payment Request", self.request_name)
 		frappe.set_user("Guest")
 		with mock.patch.object(request, "run_method", return_value=None):
 			self.assertIsNone(api.settle(request))
