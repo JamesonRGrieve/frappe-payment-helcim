@@ -207,6 +207,8 @@ class ForkMode(unittest.TestCase):
 			["app/app/doctype/store/store.py", "app/new.py", "app/old.py"],
 		)
 		self.assertEqual(ratchet.module_name("app/app/__init__.py"), "app.app")
+		vendored = ratchet.Fork("/r", {"app/public/js/vendor/x.js": None, "app/public/js/a.js": None})
+		self.assertEqual(ratchet.fork_files(vendored, ".js", "added"), ["app/public/js/a.js"])
 
 	def test_pyright_counts_only_fork_lines(self) -> None:
 		def error(file: str, line: int) -> dict[str, object]:
@@ -290,6 +292,14 @@ class ForkMode(unittest.TestCase):
 			self.assertEqual(ratchet.read_fork(lines).lines, {"ours.py": None, "up.py": frozenset({2})})
 			counts = json.loads(scanned.read_text())
 			self.assertEqual((counts["suppressions"], counts["todo_unlinked"]), (1, 1))
+			# Measured whole, vendored third-party code is still skipped.
+			(root / "app/public/js/vendor").mkdir(parents=True)
+			(root / "app/public/js/vendor/lib.js").write_text("/* eslint-disable */ // TODO upstream\n")
+			git("add", "app/public/js/vendor/lib.js")
+			git("commit", "-q", "-m", "vendor")
+			self.assertEqual(ratchet.main(["scan", folder, str(scanned)]), 0)
+			counts = json.loads(scanned.read_text())
+			self.assertEqual((counts["suppressions"], counts["todo_unlinked"]), (2, 1))
 
 	def test_coverage_misses_count_only_on_fork_lines(self) -> None:
 		report: dict[str, object] = {

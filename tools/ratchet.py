@@ -225,7 +225,7 @@ def load_fork(directory: Path) -> Fork | None:
 
 def fork_files(fork: Fork, suffix: str, which: Literal["all", "added"]) -> list[str]:
 	paths = fork.added() if which == "added" else sorted(fork.lines)
-	return [path for path in paths if path.endswith(suffix)]
+	return [path for path in paths if path.endswith(suffix) and not unscanned(path)]
 
 
 def missed_fork_lines(report: dict[str, object], cwd: Path, app_dir: Path, fork: Fork) -> list[str]:
@@ -657,6 +657,15 @@ def owned_text(path: str, text: str, fork: Fork) -> str:
 	return "\n".join(line for number, line in enumerate(text.splitlines(), 1) if number in owned)
 
 
+# Built output, installed packages and vendored third-party code (unmodified copies, e.g. public/js/vendor/) are
+# not the app's source: the scans, tsc, type-coverage and Biome all skip them.
+UNSCANNED = ("/public/dist/", "/node_modules/", "/vendor/")
+
+
+def unscanned(path: str) -> bool:
+	return any(skip in f"/{path}" for skip in UNSCANNED)
+
+
 def scan(root: Path, out: Path, fork: Fork | None = None) -> int:
 	listing = subprocess.run(
 		["git", "-c", "safe.directory=*", "-C", str(root), "ls-files", "-z"],
@@ -665,11 +674,7 @@ def scan(root: Path, out: Path, fork: Fork | None = None) -> int:
 		text=True,
 		timeout=60,
 	).stdout
-	paths = [
-		path
-		for path in listing.split("\0")
-		if path and "/public/dist/" not in path and "node_modules/" not in path
-	]
+	paths = [path for path in listing.split("\0") if path and not unscanned(path)]
 	totals = {"suppressions": 0, "todo_unlinked": 0, "dry_todo": 0, "css_important": 0, "css_raw_colours": 0}
 	for path in paths:
 		file = root / path

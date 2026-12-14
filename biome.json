@@ -3,7 +3,8 @@
 		"includes": [
 			"**/*.js",
 			"!**/public/dist/**",
-			"!**/node_modules/**"
+			"!**/node_modules/**",
+			"!**/vendor/**"
 		]
 	},
 	"linter": {
