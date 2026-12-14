@@ -96,7 +96,9 @@ class Parsers(unittest.TestCase):
 
 	def test_junit_counts_every_document_in_one_report(self) -> None:
 		# bench run-tests writes one document per test category into the one file (Helcim run 193).
-		document = '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite>{}</testsuite></testsuites>\n'
+		document = (
+			'<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite>{}</testsuite></testsuites>\n'
+		)
 		with tempfile.TemporaryDirectory() as folder:
 			directory = Path(folder)
 			(directory / "junit-site.xml").write_text(
