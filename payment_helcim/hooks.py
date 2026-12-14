@@ -11,3 +11,6 @@ app_version = _version
 
 # payments: Payment Gateway doctype and the payment-success/-failed pages; erpnext: Payment Request.
 required_apps = ["frappe", "payments", "erpnext"]
+
+# Saving a doctype in developer mode writes its fields' types into the controller (TYPE_CHECKING block).
+export_python_type_annotations = True

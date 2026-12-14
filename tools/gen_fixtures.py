@@ -13,13 +13,16 @@ usage: python3 -m tools.gen_fixtures [--check]"""
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 OUT = Path(__file__).resolve().parent.parent / "payment_helcim" / "tests" / "fixtures"
 SERVER_IP = "127.0.0.1"
-FIXTURES = {}
+FIXTURES: dict[str, str] = {}
+
+type Json = dict[str, Any]
 
 
-def write(name, description, page, exchanges):
+def write(name: str, description: str, page: str, exchanges: list[Json]) -> None:
 	"""Records fixture ``name``; ``main`` writes (or, with --check, compares) them all."""
 	fixture = {
 		"description": description,
@@ -29,7 +32,9 @@ def write(name, description, page, exchanges):
 	FIXTURES[f"{name}.json"] = json.dumps(fixture, indent=1) + "\n"
 
 
-def transaction(transaction_id, kind, amount, currency, status="APPROVED"):
+def transaction(
+	transaction_id: int, kind: str, amount: float, currency: str, status: str = "APPROVED"
+) -> Json:
 	"""A "Payment Response": the transaction Helcim returns from capture, reverse, refund and lookup."""
 	return {
 		"transactionId": transaction_id,
@@ -53,7 +58,7 @@ def transaction(transaction_id, kind, amount, currency, status="APPROVED"):
 	}
 
 
-def initialize(kind, amount, currency, token, secret):
+def initialize(kind: str, amount: float, currency: str, token: str, secret: str) -> Json:
 	return {
 		"method": "POST",
 		"path": "/helcim-pay/initialize",
@@ -167,16 +172,16 @@ write(
 )
 
 
-def check():
+def check() -> list[str]:
 	"""The fixture files that differ from what this script writes, or are missing."""
 	return [name for name, text in FIXTURES.items() if not (OUT / name).is_file() or read(name) != text]
 
 
-def read(name):
+def read(name: str) -> str:
 	return (OUT / name).read_text()
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
 	if "--check" in argv:
 		stale = check()
 		names = f": {', '.join(stale)}" if stale else ""

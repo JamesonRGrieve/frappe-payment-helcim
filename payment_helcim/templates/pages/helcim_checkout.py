@@ -14,7 +14,7 @@ from payment_helcim.api import payable_request
 no_cache = 1
 
 
-def get_context(context):
+def get_context(context: frappe._dict) -> None:
 	context.no_cache = 1
 	name = frappe.form_dict.get("reference_docname")
 	if frappe.form_dict.get("reference_doctype") != "Payment Request" or not name:

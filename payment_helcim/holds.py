@@ -7,6 +7,8 @@ Each hold is an Integration Request (service ``Helcim Hold``) holding what the c
 currency, payer, the document it is for, and the dotted paths to call once Helcim approves or refuses it. The
 HelcimPay.js secret token stays in the cache, as for checkout."""
 
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack
+
 import frappe
 from frappe import _
 from frappe.integrations.utils import create_request_log
@@ -19,12 +21,32 @@ from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings impor
 	unwrap_event,
 )
 
+if TYPE_CHECKING:
+	from frappe.integrations.doctype.integration_request.integration_request import IntegrationRequest
+
+	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
+
 SERVICE_NAME = "Helcim Hold"
 # Captures and reversals made by the auction's scheduler have no buyer request to take an address from.
 SERVER_IP = "127.0.0.1"
 
 
-def start(settings, **request):
+class HoldRequest(TypedDict):
+	"""What frappe-auction's ``get_hold_url`` passes, by keyword (its ``auction/holds.py`` contract)."""
+
+	amount: helcim_client.Amount
+	currency: str
+	title: str
+	description: str
+	payer_email: str
+	reference_doctype: str
+	reference_docname: str
+	on_authorized: str
+	on_failed: str
+	return_url: str
+
+
+def start(settings: HelcimSettings, **request: Unpack[HoldRequest]) -> str:
 	"""Records a hold request and returns the page where the buyer authorises it."""
 	settings.validate_transaction_currency(request["currency"])
 	linked = frappe.db.exists("DocType", request["reference_doctype"])
@@ -38,7 +60,7 @@ def start(settings, **request):
 	return get_url(f"/helcim_hold?request={log.name}")
 
 
-def pending(request_name, user):
+def pending(request_name: str, user: str) -> tuple[IntegrationRequest, dict[str, Any], HelcimSettings]:
 	"""The hold request `user` may authorise, its data and its gateway settings."""
 	log = frappe.get_doc("Integration Request", request_name)
 	if log.integration_request_service != SERVICE_NAME:
@@ -49,7 +71,7 @@ def pending(request_name, user):
 	return log, data, frappe.get_doc("Helcim Settings", data["gateway_settings"])
 
 
-def session(request_name, user):
+def session(request_name: str, user: str) -> str:
 	"""A HelcimPay.js preauthorisation checkout token for the request's own amount (never a client value)."""
 	log, data, settings = pending(request_name, user)
 	if log.status != "Queued":
@@ -66,7 +88,9 @@ def session(request_name, user):
 	return token
 
 
-def confirm(request_name, checkout_token, event_message, user):
+def confirm(
+	request_name: str, checkout_token: str, event_message: str | dict[str, Any], user: str
+) -> dict[str, object]:
 	"""Checks a HelcimPay.js SUCCESS response for the request (hash, approved preauth, amount, currency), then
 	tells the caller either way."""
 	log, data, _settings = pending(request_name, user)
@@ -103,13 +127,13 @@ def confirm(request_name, checkout_token, event_message, user):
 	return {"ok": True, "return_url": data["return_url"]}
 
 
-def release(settings, transaction_id):
+def release(settings: HelcimSettings, transaction_id: str) -> None:
 	helcim_client.reverse(
 		settings.get_password("api_token"), transaction_id, frappe.local.request_ip or SERVER_IP
 	)
 
 
-def capture(settings, transaction_id, amount):
+def capture(settings: HelcimSettings, transaction_id: str, amount: helcim_client.Amount) -> str:
 	result = helcim_client.capture(
 		settings.get_password("api_token"), transaction_id, amount, frappe.local.request_ip or SERVER_IP
 	)

@@ -6,6 +6,7 @@
 a HelcimPay.js session, Helcim's modal takes the card, and ``confirm`` verifies the signed response
 against the Payment Request's own amount before settling it."""
 
+from typing import TYPE_CHECKING, Any, Unpack
 from urllib.parse import urlencode
 
 import frappe
@@ -16,6 +17,11 @@ from frappe.utils import call_hook_method, flt, get_url, now_datetime
 
 from payment_helcim import helcim_client
 
+if TYPE_CHECKING:
+	from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
+
+	from payment_helcim.holds import HoldRequest
+
 GATEWAY_PREFIX = "Helcim-"
 SERVICE_NAME = "Helcim"
 SUPPORTED_CURRENCIES = frozenset({"CAD", "USD"})  # Helcim processes in Canadian and US dollars
@@ -23,7 +29,7 @@ SESSION_TTL_SECONDS = 3600  # HelcimPay.js checkout tokens expire after 60 minut
 SESSION_CACHE_PREFIX = "payment_helcim:session:"
 
 
-def create_payment_gateway(gateway, settings, controller):
+def create_payment_gateway(gateway: str, settings: str, controller: str) -> None:
 	"""Register ``gateway`` as a Payment Gateway (same contract as frappe/payments' helper)."""
 	if not frappe.db.exists("Payment Gateway", gateway):
 		frappe.get_doc(
@@ -36,7 +42,7 @@ def create_payment_gateway(gateway, settings, controller):
 		).insert(ignore_permissions=True)
 
 
-def unwrap_event(event_message):
+def unwrap_event(event_message: str | dict[str, Any]) -> tuple[Any, Any]:
 	"""The (transaction data, hash) pair inside a HelcimPay.js SUCCESS eventMessage, which arrives as a
 	JSON string or object shaped {"data": {...}, "hash": "..."}, possibly nested one level as
 	{"data": {"data": {...}, "hash": "..."}}."""
@@ -50,18 +56,35 @@ def unwrap_event(event_message):
 
 
 class HelcimSettings(Document):
-	def on_update(self):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		api_token: DF.Password
+		connection_status: DF.Data | None
+		connection_tested_on: DF.Datetime | None
+		gateway_name: DF.Data
+		last_webhook_received: DF.Datetime | None
+		last_webhook_type: DF.Data | None
+		webhook_verifier_token: DF.Password | None
+	# end: auto-generated types
+
+	def on_update(self) -> None:
 		gateway = GATEWAY_PREFIX + self.gateway_name
 		create_payment_gateway(gateway, settings="Helcim Settings", controller=self.gateway_name)
 		call_hook_method("payment_gateway_enabled", gateway=gateway)
 
 	@property
-	def webhook_url(self):
+	def webhook_url(self) -> str:
 		"""The address to enter in Helcim's webhook settings (a virtual field: built, never stored)."""
 		return get_url(f"/api/method/payment_helcim.api.webhook?{urlencode({'gateway': self.gateway_name})}")
 
 	@frappe.whitelist()
-	def test_connection(self):
+	def test_connection(self) -> str:
 		"""Helcim's read-only connection test with this account's token; the result is kept on the record."""
 		try:
 			helcim_client.connection_test(self.get_password("api_token"))
@@ -73,14 +96,14 @@ class HelcimSettings(Document):
 		)
 		return status
 
-	def validate_transaction_currency(self, currency):
+	def validate_transaction_currency(self, currency: str) -> None:
 		if currency not in SUPPORTED_CURRENCIES:
 			frappe.throw(_("Helcim does not support transactions in currency {0}").format(currency))
 
-	def get_payment_url(self, **kwargs):
+	def get_payment_url(self, **kwargs: str) -> str:
 		return get_url(f"./helcim_checkout?{urlencode(kwargs)}")
 
-	def start_checkout(self, payment_request):
+	def start_checkout(self, payment_request: PaymentRequest) -> str:
 		"""A HelcimPay.js checkout token for ``payment_request``'s own amount. The secret token stays
 		server-side (cache, 60 min) for ``confirm``; it is never stored in the database or sent out."""
 		self.validate_transaction_currency(payment_request.currency)
@@ -108,7 +131,9 @@ class HelcimSettings(Document):
 		)
 		return token
 
-	def confirm(self, payment_request, checkout_token, event_message):
+	def confirm(
+		self, payment_request: PaymentRequest, checkout_token: str, event_message: str | dict[str, Any]
+	) -> dict[str, Any] | None:
 		"""Validate a HelcimPay.js SUCCESS response for ``payment_request``; returns the approved
 		transaction dict, or None if anything does not match (hash, status, amount, currency)."""
 		session = frappe.cache.get_value(SESSION_CACHE_PREFIX + checkout_token)
@@ -157,21 +182,23 @@ class HelcimSettings(Document):
 	# frappe-auction's hold contract (Authorize at Bid); see payment_helcim.holds.
 	max_hold_days = helcim_client.HOLD_DAYS
 
-	def get_hold_url(self, **request):
+	def get_hold_url(self, **request: Unpack[HoldRequest]) -> str:
 		from payment_helcim import holds
 
 		return holds.start(self, **request)
 
-	def release_hold(self, hold_reference):
+	def release_hold(self, hold_reference: str) -> None:
 		from payment_helcim import holds
 
 		holds.release(self, hold_reference)
 
-	def capture_hold(self, hold_reference, amount, currency):
+	def capture_hold(self, hold_reference: str, amount: helcim_client.Amount, currency: str) -> str:
 		from payment_helcim import holds
 
 		self.validate_transaction_currency(currency)
 		return holds.capture(self, hold_reference, amount)
 
-	def refund(self, transaction_id, amount, ip_address):
+	def refund(
+		self, transaction_id: int | str, amount: helcim_client.Amount, ip_address: str
+	) -> helcim_client.Json:
 		return helcim_client.refund(self.get_password("api_token"), transaction_id, amount, ip_address)

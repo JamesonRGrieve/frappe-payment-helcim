@@ -20,6 +20,7 @@ from typing import Any
 NULL_TYPE = "null"
 OPENAPI_REF_PREFIX = "#/components/schemas/"
 SWAGGER_REF_PREFIX = "#/definitions/"
+MIN_UNION_MEMBERS = 2  # a one-member oneOf/anyOf is a $ref in disguise, validated as that member
 TEMPLATE_PARAMETER = re.compile(r"\\\{[A-Za-z_]+\\\}")
 
 type Schema = dict[str, Any]
@@ -140,7 +141,7 @@ class OpenApiValidator:
 	@staticmethod
 	def _members(schema: Schema) -> list[Schema] | None:
 		members = schema.get("oneOf") if isinstance(schema.get("oneOf"), list) else schema.get("anyOf")
-		if not isinstance(members, list) or len(members) < 2:  # noqa: PLR2004 - one member is a $ref in disguise
+		if not isinstance(members, list) or len(members) < MIN_UNION_MEMBERS:
 			return None
 		return members
 

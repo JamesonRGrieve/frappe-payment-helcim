@@ -11,7 +11,7 @@ from payment_helcim import helcim_client, holds
 no_cache = 1
 
 
-def get_context(context):
+def get_context(context: frappe._dict) -> None:
 	context.no_cache = 1
 	if frappe.session.user == "Guest":
 		frappe.local.flags.redirect_location = (

@@ -21,18 +21,18 @@ GATEWAY = "_Test Helcim Holds"
 PAYER = "hold.buyer@example.com"
 SECRET = "secret-token-1"
 TOKEN = "checkout-token-1"
-CALLS = []
+CALLS: list[tuple[str, str, str]] = []
 
 
-def record_authorized(docname, reference):
+def record_authorized(docname: str, reference: str) -> None:
 	CALLS.append(("authorized", docname, reference))
 
 
-def record_failed(docname, reason):
+def record_failed(docname: str, reason: str) -> None:
 	CALLS.append(("failed", docname, reason))
 
 
-def success(hash_secret=SECRET, **overrides):
+def success(hash_secret: str = SECRET, **overrides: str) -> str:
 	data = {
 		"transactionId": "20163175",
 		"type": "preauth",
@@ -46,25 +46,25 @@ def success(hash_secret=SECRET, **overrides):
 
 
 class TestHelcimHolds(FrappeTestCase):
-	def setUp(self):
+	def setUp(self) -> None:
 		frappe.set_user("Administrator")
 		CALLS.clear()
 		self.settings = helpers.ensure_settings(GATEWAY, api_token="token")
 		self.replay = None
 
-	def tearDown(self):
+	def tearDown(self) -> None:
 		helcim_client.transport = helcim_client.requests.request
 		frappe.cache.delete_value(SESSION_CACHE_PREFIX + TOKEN)
 		frappe.cache.delete_value(SESSION_CACHE_PREFIX + "checkout-token-hold")
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
 
-	def helcim(self, *fixtures):
+	def helcim(self, *fixtures: str) -> Replay:
 		self.replay = Replay.of(*fixtures)
 		helcim_client.transport = self.replay
 		return self.replay
 
-	def start(self):
+	def start(self) -> str:
 		url = self.settings.get_hold_url(
 			amount=50.0,
 			currency="CAD",
@@ -82,7 +82,7 @@ class TestHelcimHolds(FrappeTestCase):
 		frappe.cache.set_value(SESSION_CACHE_PREFIX + TOKEN, {"hold_request": request, "secret": SECRET})
 		return request
 
-	def test_an_approved_preauth_tells_the_caller_its_transaction(self):
+	def test_an_approved_preauth_tells_the_caller_its_transaction(self) -> None:
 		request = self.start()
 		result = holds.confirm(request, TOKEN, success(), PAYER)
 		self.assertEqual(result, {"ok": True, "return_url": "https://shop.example/auctions/booster-box"})
@@ -90,7 +90,7 @@ class TestHelcimHolds(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Integration Request", request, "status"), "Authorized")
 		self.assertFalse(holds.confirm(request, TOKEN, success(), PAYER)["ok"])
 
-	def test_anything_but_this_requests_approved_preauth_fails(self):
+	def test_anything_but_this_requests_approved_preauth_fails(self) -> None:
 		for wrong in (
 			success(type="purchase"),
 			success(status="DECLINED"),
@@ -104,12 +104,12 @@ class TestHelcimHolds(FrappeTestCase):
 			self.assertEqual([call[:2] for call in CALLS], [("failed", "bid-1")])
 			self.assertEqual(frappe.db.get_value("Integration Request", request, "status"), "Failed")
 
-	def test_only_the_payer_may_use_the_request(self):
+	def test_only_the_payer_may_use_the_request(self) -> None:
 		request = self.start()
 		with self.assertRaises(frappe.PermissionError):
 			holds.confirm(request, TOKEN, success(), "someone.else@example.com")
 
-	def test_capture_and_reverse_bodies_follow_helcims_reference(self):
+	def test_capture_and_reverse_bodies_follow_helcims_reference(self) -> None:
 		self.assertEqual(
 			helcim_client.capture_body("20163175", 41, "203.0.113.5"),
 			{"preAuthTransactionId": 20163175, "amount": 41.0, "ipAddress": "203.0.113.5"},
@@ -122,12 +122,12 @@ class TestHelcimHolds(FrappeTestCase):
 			helcim_client.initialize_body(50, "cad", helcim_client.PREAUTH)["paymentType"], "preauth"
 		)
 
-	def test_the_hold_contract_is_complete(self):
+	def test_the_hold_contract_is_complete(self) -> None:
 		self.assertEqual(self.settings.max_hold_days, helcim_client.HOLD_DAYS)
 		for method in ("get_hold_url", "release_hold", "capture_hold"):
 			self.assertTrue(callable(getattr(self.settings, method)))
 
-	def test_the_payer_starts_a_preauth_for_the_requests_own_amount(self):
+	def test_the_payer_starts_a_preauth_for_the_requests_own_amount(self) -> None:
 		request = self.start()
 		self.helcim("initialize_preauth")
 		frappe.set_user(PAYER)
@@ -138,7 +138,7 @@ class TestHelcimHolds(FrappeTestCase):
 			{"hold_request": request, "secret": "secret-token-hold"},
 		)
 
-	def test_a_preauth_helcim_refuses_tells_the_payer_to_try_later(self):
+	def test_a_preauth_helcim_refuses_tells_the_payer_to_try_later(self) -> None:
 		request = self.start()
 		self.helcim("initialize_refused")
 		self.replay.pending[0]["request"] = {"paymentType": "preauth", "amount": 50.0, "currency": "CAD"}
@@ -149,33 +149,33 @@ class TestHelcimHolds(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.assertTrue(frappe.db.exists("Error Log", {"method": "Helcim hold initialisation failed"}))
 
-	def test_a_handled_hold_is_not_started_again(self):
+	def test_a_handled_hold_is_not_started_again(self) -> None:
 		request = self.start()
 		holds.confirm(request, TOKEN, success(), PAYER)
 		with self.assertRaises(frappe.ValidationError):
 			holds.session(request, PAYER)
 
-	def test_the_payer_confirms_through_the_endpoint(self):
+	def test_the_payer_confirms_through_the_endpoint(self) -> None:
 		request = self.start()
 		frappe.set_user(PAYER)
 		self.assertTrue(api.confirm_hold(request, TOKEN, success())["ok"])
 		self.assertEqual(CALLS, [("authorized", "bid-1", "20163175")])
 
-	def test_capturing_less_than_held(self):
+	def test_capturing_less_than_held(self) -> None:
 		self.helcim("capture")
 		self.assertEqual(self.settings.capture_hold("20163175", 41.0, "CAD"), "20163180")
 		self.replay.assert_done()
 
-	def test_capturing_in_a_currency_helcim_lacks_is_refused(self):
+	def test_capturing_in_a_currency_helcim_lacks_is_refused(self) -> None:
 		with self.assertRaises(frappe.ValidationError):
 			self.settings.capture_hold("20163175", 41.0, "EUR")
 
-	def test_release_reverses_the_preauth(self):
+	def test_release_reverses_the_preauth(self) -> None:
 		self.helcim("reverse")
 		self.settings.release_hold("20163175")
 		self.replay.assert_done()
 
-	def test_another_services_request_is_not_a_hold(self):
+	def test_another_services_request_is_not_a_hold(self) -> None:
 		other = frappe.get_doc(
 			{
 				"doctype": "Integration Request",
@@ -187,7 +187,7 @@ class TestHelcimHolds(FrappeTestCase):
 		with self.assertRaises(frappe.DoesNotExistError):
 			holds.pending(other.name, PAYER)
 
-	def test_the_hold_page_sends_a_guest_to_log_in(self):
+	def test_the_hold_page_sends_a_guest_to_log_in(self) -> None:
 		request = self.start()
 		frappe.set_user("Guest")
 		with self.assertRaises(frappe.Redirect):
@@ -196,7 +196,7 @@ class TestHelcimHolds(FrappeTestCase):
 			frappe.local.flags.redirect_location, f"/login?redirect-to=/helcim_hold?request={request}"
 		)
 
-	def test_the_hold_page_shows_the_holds_own_amount(self):
+	def test_the_hold_page_shows_the_holds_own_amount(self) -> None:
 		request = self.start()
 		frappe.set_user(PAYER)
 		context = helpers.page_context(self, hold_page, request=request, amount="0.01")

@@ -6,9 +6,9 @@ writes."""
 from tools import gen_fixtures, validate_fixtures
 
 
-def test_every_recorded_exchange_is_valid_against_the_published_definitions():
+def test_every_recorded_exchange_is_valid_against_the_published_definitions() -> None:
 	assert validate_fixtures.main([]) == 0
 
 
-def test_the_recorded_exchanges_are_what_gen_fixtures_writes():
+def test_the_recorded_exchanges_are_what_gen_fixtures_writes() -> None:
 	assert gen_fixtures.check() == []

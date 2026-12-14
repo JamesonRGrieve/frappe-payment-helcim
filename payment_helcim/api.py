@@ -5,6 +5,7 @@ manager-only refund. Settling follows frappe/payments (MIT; see NOTICE): run the
 guests (e.g. a customer paying an emailed invoice link), so an unpaid request is recorded here."""
 
 import json
+from typing import TYPE_CHECKING
 
 import frappe
 from frappe import _
@@ -13,12 +14,17 @@ from frappe.utils import now_datetime
 from payment_helcim import helcim_client
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import GATEWAY_PREFIX, SERVICE_NAME
 
+if TYPE_CHECKING:
+	from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
+
+	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
+
 PAYABLE_STATUSES = ("Requested", "Initiated", "Partially Paid")
 SUCCESS_PAGE = "payment-success"
 FAILED_PAGE = "payment-failed"
 
 
-def payable_request(name):
+def payable_request(name: str) -> tuple[PaymentRequest, HelcimSettings]:
 	"""The submitted, unpaid Payment Request ``name`` and its Helcim Settings, or a 404/validation error."""
 	if not frappe.db.exists("Payment Request", name):
 		raise frappe.DoesNotExistError
@@ -32,7 +38,7 @@ def payable_request(name):
 	return request, frappe.get_doc("Helcim Settings", controller)
 
 
-def settle(request):
+def settle(request: PaymentRequest) -> str | None:
 	"""Mark ``request`` paid after an approved Helcim transaction; returns where to send the payer."""
 	redirect_to = request.run_method("on_payment_authorized", "Completed")
 	request.reload()
@@ -47,7 +53,7 @@ def settle(request):
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
-def start_checkout(payment_request):
+def start_checkout(payment_request: str) -> dict[str, str]:
 	"""A HelcimPay.js checkout token for Payment Request ``payment_request``."""
 	request, settings = payable_request(payment_request)
 	try:
@@ -60,7 +66,7 @@ def start_checkout(payment_request):
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
-def confirm_payment(payment_request, checkout_token, event_message):
+def confirm_payment(payment_request: str, checkout_token: str, event_message: str) -> dict[str, str]:
 	"""Verify the modal's SUCCESS response and settle ``payment_request``."""
 	request, settings = payable_request(payment_request)
 	if not settings.confirm(request, checkout_token, event_message):
@@ -72,7 +78,7 @@ def confirm_payment(payment_request, checkout_token, event_message):
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
-def webhook(gateway):
+def webhook(gateway: str) -> dict[str, bool]:
 	"""Helcim webhook (``?gateway=<gateway name>``), signature-checked. A ``cardTransaction`` event is
 	matched to the Payment Request whose checkout recorded that transaction id; an unmatched one is
 	logged for manual reconciliation rather than guessed at."""
@@ -116,7 +122,7 @@ def webhook(gateway):
 
 
 @frappe.whitelist(methods=["POST"])
-def refund(payment_request):
+def refund(payment_request: str) -> dict[str, object]:
 	"""Refund the Helcim transaction that paid ``payment_request`` in full (Accounts Manager only). Helcim
 	refunds need the transaction's batch closed (same-day: reverse in the Helcim dashboard). The
 	accounting reversal (a return Payment Entry) stays a deliberate manual step in ERPNext."""
@@ -148,7 +154,7 @@ def refund(payment_request):
 
 
 @frappe.whitelist(methods=["POST"])
-def start_hold(request):
+def start_hold(request: str) -> dict[str, str]:
 	"""A HelcimPay.js preauthorisation checkout token for frappe-auction hold request ``request``."""
 	from payment_helcim import holds
 
@@ -161,7 +167,7 @@ def start_hold(request):
 
 
 @frappe.whitelist(methods=["POST"])
-def confirm_hold(request, checkout_token, event_message):
+def confirm_hold(request: str, checkout_token: str, event_message: str) -> dict[str, object]:
 	"""Verify the modal's SUCCESS response for hold request ``request`` and tell the auction."""
 	from payment_helcim import holds
 

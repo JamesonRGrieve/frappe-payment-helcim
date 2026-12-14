@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import http.client
 import json
 import re
 import sys
-import urllib.request
+import urllib.parse
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +37,7 @@ REFERENCE = "https://devdocs.helcim.com/reference/{page}.md"
 PAGES = ("checkout-init", "capture", "reverse", "refund", "getcardtransaction", "connectiontest")
 JSON_BLOCK = re.compile(r"```json\n(.*?)\n```", re.S)
 FETCH_TIMEOUT_SECONDS = 60
-# devdocs.helcim.com answers a bare urllib user agent with 403.
+# devdocs.helcim.com answers a request with no browser-like user agent with 403.
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) frappe-payment-helcim validate_fixtures"
 
 
@@ -43,13 +45,31 @@ def sha256(data: bytes) -> str:
 	return hashlib.sha256(data).hexdigest()
 
 
+def fetch_https(url: str) -> bytes:
+	"""GET an https URL. http.client's HTTPSConnection can speak nothing else, so no file: or other scheme
+	can be opened."""
+	parts = urllib.parse.urlsplit(url)
+	if parts.scheme != "https" or not parts.hostname:
+		raise ValueError(f"Not an https URL: {url}")
+	connection = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=FETCH_TIMEOUT_SECONDS)
+	try:
+		connection.request(
+			"GET", parts.path + (f"?{parts.query}" if parts.query else ""), headers={"User-Agent": USER_AGENT}
+		)
+		response = connection.getresponse()
+		body = response.read()
+	finally:
+		connection.close()
+	if response.status != HTTPStatus.OK:
+		raise OSError(f"{url}: HTTP {response.status}")
+	return body
+
+
 def refresh() -> int:
 	pins = {}
 	for page in PAGES:
 		url = REFERENCE.format(page=page)
-		request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-		with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:  # noqa: S310 - https
-			body = response.read()
+		body = fetch_https(url)
 		found = JSON_BLOCK.search(body.decode())
 		if not found:
 			sys.stderr.write(f"{url}: no JSON definition block\n")

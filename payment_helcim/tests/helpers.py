@@ -5,20 +5,26 @@ query, and a webhook call as Helcim would sign it."""
 import base64
 import hashlib
 import hmac
+from types import ModuleType
+from typing import TYPE_CHECKING
+from unittest import TestCase
 
 import frappe
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
+if TYPE_CHECKING:
+	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
 
-def ensure_settings(name, **fields):
+
+def ensure_settings(name: str, **fields: str) -> HelcimSettings:
 	"""Helcim Settings ``name`` (made with ``fields`` the first time)."""
 	if not frappe.db.exists("Helcim Settings", name):
 		frappe.get_doc({"doctype": "Helcim Settings", "gateway_name": name, **fields}).insert()
 	return frappe.get_doc("Helcim Settings", name)
 
 
-def page_context(test, page, **form):
+def page_context(test: TestCase, page: ModuleType, **form: str) -> frappe._dict:
 	"""``page.get_context`` for a request with query ``form``; the request's form, response and redirect are put
 	back afterwards."""
 	saved = frappe.local.form_dict, frappe.local.response, frappe.local.flags.redirect_location
@@ -26,7 +32,7 @@ def page_context(test, page, **form):
 	frappe.local.response = frappe._dict()
 	frappe.local.flags.redirect_location = None
 
-	def restore():
+	def restore() -> None:
 		frappe.local.form_dict, frappe.local.response, frappe.local.flags.redirect_location = saved
 
 	test.addCleanup(restore)
@@ -35,14 +41,14 @@ def page_context(test, page, **form):
 	return context
 
 
-def signature(verifier_token, webhook_id, timestamp, raw):
+def signature(verifier_token: str, webhook_id: str, timestamp: str, raw: str) -> str:
 	"""Helcim's webhook signature: base64(HMAC-SHA256(base64decode(verifier token), "id.timestamp.body"))."""
 	key = base64.b64decode(verifier_token)
 	digest = hmac.new(key, f"{webhook_id}.{timestamp}.{raw}".encode(), hashlib.sha256).digest()
 	return base64.b64encode(digest).decode()
 
 
-def webhook_request(test, raw, verifier_token=None):
+def webhook_request(test: TestCase, raw: str, verifier_token: str | None = None) -> None:
 	"""Makes the current request Helcim's POST of ``raw``, signed with ``verifier_token``, or with a signature
 	that matches nothing when that is None; the request is put back afterwards."""
 	webhook_id, timestamp = "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W", "1733763600"
