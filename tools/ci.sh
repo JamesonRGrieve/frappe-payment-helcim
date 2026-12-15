@@ -161,6 +161,7 @@ limit() {
 	timeout -k 15 "$seconds" "$@" || rc=$?
 	if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
 		echo "STEP_TIMEOUT $STEP:$label after ${seconds}s"
+		if declare -F timeout_dump >/dev/null; then timeout_dump || true; fi
 		echo "== RESULT rc=10 $(date -u +%T)"
 		exit 10
 	fi
@@ -294,6 +295,13 @@ bind-address = 127.0.0.1
 character-set-server = utf8mb4
 collation-server = utf8mb4_unicode_ci
 skip-character-set-client-handshake
+# A throwaway CI database needs no durability. On gigabyte's raidz3 HDDs, 15 concurrent jobs each fsyncing every
+# InnoDB commit stalled new-site past 2400 s (Runners, 2026-12-15): flush about once a second, no doublewrite or
+# binlog, and the working set in memory.
+innodb_flush_log_at_trx_commit = 0
+innodb_doublewrite = 0
+skip-log-bin
+innodb_buffer_pool_size = 512M
 CNF
 mysqld_safe >/dev/null 2>&1 &
 # Redis writes its snapshot in its working directory, so it starts in a writable one (Bench Gotchas).
@@ -311,6 +319,19 @@ until mariadb-admin --connect-timeout=10 --silent ping 2>/dev/null; do
 	sleep 2
 done
 mariadb -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('$DB_ROOT_PASSWORD') OR unix_socket; FLUSH PRIVILEGES;"
+# The ping above uses the socket; the bench logs in over TCP (db_host 127.0.0.1). A login that hangs there (a host
+# lookup the container cannot answer) would otherwise surface only as new-site's 2400 s timeout with nothing printed.
+limit 60 "tcp login" env MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb -h 127.0.0.1 -P "$DB_PORT" -uroot --connect-timeout=20 --skip-column-names -e "select 'tcp login: ok'"
+# On any later STEP_TIMEOUT: where the stalled command got to, what the database was doing, and the host's load.
+timeout_dump() {
+	echo "--- timeout dump $(date -u +%T)"
+	echo "loadavg: $(cat /proc/loadavg)"
+	grep -v '^#' /etc/resolv.conf 2>/dev/null | sed 's/^/resolv: /'
+	tail -40 "$BENCH_DIR/new-site.log" 2>/dev/null | sed 's/^/new-site: /'
+	timeout 20 mariadb -e "SHOW FULL PROCESSLIST" 2>&1 | sed 's/^/db: /'
+	tail -20 /var/log/mysql/error.log 2>/dev/null | sed 's/^/db-err: /'
+	echo "--- end dump"
+}
 setup_hook() {
 	[ -n "$SETUP_HOOK" ] || return 0
 	limit 600 "setup $1" env SITE="$SITE" BENCH_DIR="$BENCH_DIR" DB_PORT="$DB_PORT" REDIS_PORT="$REDIS_PORT" \
@@ -518,8 +539,9 @@ cd /
 "$BENCH_DIR/env/bin/python" -c "import json,sys
 for d in json.load(open(sys.argv[1])).get('generalDiagnostics', []):
     if d.get('severity') == 'error': print(f\"{d['file']}:{d['range']['start']['line'] + 1}: {d.get('rule', '')} {d['message'].splitlines()[0]}\")" \
-	"$QUALITY/basedpyright.out" 2>/dev/null | sed "s#^$ROOT/##" | sort | head -400 || true
-{ cat "$QUALITY/tsc.out" "$QUALITY/biome.out" | head -200; } || true
+	"$QUALITY/basedpyright.out" 2>/dev/null | sed "s#^$ROOT/##" | sort || true
+# No cap: an owner fixes findings only from this log (checkers never run on a desktop), so every line is printed.
+{ cat "$QUALITY/vulture.out" "$QUALITY/tsc.out" "$QUALITY/biome.out" 2>/dev/null | sed "s#^$ROOT/##"; } || true
 fast_status=0
 $RATCHET check fast "$QUALITY" "$BASELINE" "$QUALITY/verdicts.jsonl" || fast_status=$?
 case $fast_status in
@@ -533,7 +555,7 @@ install_apps="--install-app erpnext --install-app payments"
 for dep_name in "${dep_names[@]}"; do
 	install_apps+=" --install-app $dep_name"
 done
-frappe_limit 2400 "new-site" "bench new-site $SITE --db-root-password $DB_ROOT_PASSWORD --admin-password ci-admin --mariadb-user-host-login-scope=localhost $install_apps --install-app $APP >/dev/null"
+frappe_limit 2400 "new-site" "bench new-site $SITE --db-root-password $DB_ROOT_PASSWORD --admin-password ci-admin --mariadb-user-host-login-scope=localhost $install_apps --install-app $APP >new-site.log 2>&1"
 as_frappe "bench --site $SITE set-config allow_tests true"
 setup_hook site
 
