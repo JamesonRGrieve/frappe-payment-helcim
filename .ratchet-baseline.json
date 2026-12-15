@@ -1,0 +1,16 @@
+{
+	"python_type_errors": 108,
+	"python_test_type_errors": 88,
+	"python_type_completeness": 0.0,
+	"python_dead_code": 0,
+	"js_type_errors": 0,
+	"js_type_coverage": 100.0,
+	"js_lint": 0,
+	"suppressions": 0,
+	"todo_unlinked": 0,
+	"dry_todo": 0,
+	"doctype_test_gaps": 0,
+	"css_important": 0,
+	"css_raw_colours": 0,
+	"test_count": 59
+}
