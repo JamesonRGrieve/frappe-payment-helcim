@@ -129,7 +129,7 @@ measure() {
 # checkout, mounted read-only (Git and Commits → No snapshots), so nothing here writes into it.
 tracked() { git -c safe.directory='*' -C "$ROOT" ls-files -z -- "$@"; }
 COVERAGE_SPEC="coverage>=7.10,<8"  # 7.10 is the first release that measures Python 3.14
-DB_WAIT_SECONDS=60
+DB_WAIT_SECONDS=180  # a loaded runner's disk can keep a fresh mariadbd starting for over a minute
 # The Forgejo job has its own network; a build runner shares the host's, so runner-ci.sh moves these into the
 # runner job's granted port block.
 DB_PORT="${DB_PORT:-3306}"
@@ -298,8 +298,18 @@ CNF
 mysqld_safe >/dev/null 2>&1 &
 # Redis writes its snapshot in its working directory, so it starts in a writable one (Bench Gotchas).
 (cd /tmp && redis-server --port "$REDIS_PORT" --bind 127.0.0.1 --save "" --daemonize yes >/dev/null)
-# mariadb-admin retries the connection itself until the server answers.
-mariadb-admin --wait="$DB_WAIT_SECONDS" --connect-timeout=2 --silent ping
+# mariadb-admin --wait retries only a refused connection: once mariadbd has its socket open but is still starting,
+# the handshake times out (errno 110) and it gives up at once. So the gate retries every failure itself, up to the
+# deadline, and shows the server's error log when it never answers.
+db_deadline=$((SECONDS + DB_WAIT_SECONDS))
+until mariadb-admin --connect-timeout=10 --silent ping 2>/dev/null; do
+	if [ "$SECONDS" -ge "$db_deadline" ]; then
+		echo "services: MariaDB did not answer within ${DB_WAIT_SECONDS}s"
+		tail -50 /var/log/mysql/error.log 2>/dev/null || true
+		exit 1
+	fi
+	sleep 2
+done
 mariadb -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('$DB_ROOT_PASSWORD') OR unix_socket; FLUSH PRIVILEGES;"
 setup_hook() {
 	[ -n "$SETUP_HOOK" ] || return 0
