@@ -13,6 +13,11 @@ from pathlib import Path
 
 import ratchet  # tools/ is on the path: the gate runs `python -m unittest discover -s tools -p "test_*.py"`
 
+# verifytypes' exported symbol counts for a package it read: any total above 0.
+SYMBOLS: dict[str, dict[str, int]] = {
+	"exportedSymbolCounts": {"withKnownType": 3, "withAmbiguousType": 0, "withUnknownType": 1},
+}
+
 
 def run(output: str, status: int) -> ratchet.ToolRun:
 	return ratchet.ToolRun(output, status)
@@ -50,7 +55,7 @@ class Parsers(unittest.TestCase):
 
 	def test_type_completeness_is_a_percentage_that_agrees_with_the_status(self) -> None:
 		def score(value: float) -> str:
-			return json.dumps({"typeCompleteness": {"completenessScore": value}})
+			return json.dumps({"typeCompleteness": {"completenessScore": value, **SYMBOLS}})
 
 		self.assertEqual(ratchet.type_completeness(run(score(1.0), 0)), 100.0)
 		self.assertEqual(ratchet.type_completeness(run(score(0.123456), 1)), 12.3456)
@@ -58,6 +63,39 @@ class Parsers(unittest.TestCase):
 			ratchet.type_completeness(run(score(0.5), 0))
 		with self.assertRaises(ratchet.ToolFailed):
 			ratchet.type_completeness(run(score(1.0), 1))
+
+	def test_type_completeness_with_no_public_symbols_is_a_failed_tool(self) -> None:
+		# zephyrex_core run 883, bookings run 1006: verifytypes never read the package and scored 0.0.
+		unread = {
+			"typeCompleteness": {
+				"completenessScore": 0.0,
+				"exportedSymbolCounts": {"withKnownType": 0, "withAmbiguousType": 0, "withUnknownType": 0},
+			},
+			"generalDiagnostics": [
+				{"severity": "error", "message": 'Package "app" not found\nmore'},
+				{"x": 1},
+			],
+		}
+		reason = 'no public symbols in the package: Package "app" not found$'
+		with self.assertRaisesRegex(ratchet.ToolFailed, reason):
+			ratchet.type_completeness(run(json.dumps(unread), 1))
+		with self.assertRaisesRegex(ratchet.ToolFailed, "no diagnostics"):
+			ratchet.type_completeness(run(json.dumps({**unread, "generalDiagnostics": "?"}), 1))
+		with self.assertRaisesRegex(ratchet.ToolFailed, "no diagnostics"):
+			ratchet.type_completeness(run(json.dumps({**unread, "generalDiagnostics": [{"message": ""}]}), 1))
+		with self.assertRaises(ratchet.ToolFailed):
+			ratchet.type_completeness(run(json.dumps(unread), 1), fork())
+		bad_counts: list[object] = [
+			"?",
+			{"withKnownType": 1, "withAmbiguousType": 0},
+			{**SYMBOLS["exportedSymbolCounts"], "withUnknownType": 0.5},
+		]
+		for counts in bad_counts:
+			broken = {"typeCompleteness": {"completenessScore": 1.0, "exportedSymbolCounts": counts}}
+			with self.assertRaises(ratchet.ToolFailed):
+				ratchet.type_completeness(run(json.dumps(broken), 0))
+		with self.assertRaises(ratchet.ToolFailed):
+			ratchet.type_completeness(run(json.dumps({"typeCompleteness": {"completenessScore": 1.0}}), 0))
 
 	def test_vulture_counts_lines_with_its_status_3(self) -> None:
 		self.assertEqual(
@@ -245,9 +283,9 @@ class ForkMode(unittest.TestCase):
 			symbol("app.app.doctype.store.store.Store", True),
 			symbol("app.newer.x", False),
 		]
-		output = json.dumps({"typeCompleteness": {"completenessScore": 0.1, "symbols": symbols}})
+		output = json.dumps({"typeCompleteness": {"completenessScore": 0.1, "symbols": symbols, **SYMBOLS}})
 		self.assertEqual(ratchet.type_completeness(run(output, 1), fork()), 66.6667)
-		empty = json.dumps({"typeCompleteness": {"symbols": [symbol("app.old.f", False)]}})
+		empty = json.dumps({"typeCompleteness": {"symbols": [symbol("app.old.f", False)], **SYMBOLS}})
 		self.assertEqual(ratchet.type_completeness(run(empty, 1), fork()), 100.0)
 		with self.assertRaises(ratchet.ToolFailed):
 			ratchet.type_completeness(run(output, 2), fork())
@@ -389,7 +427,7 @@ def measures(directory: Path, *, python_errors: int, tests: int) -> None:
 		(directory / f"{name}.rc").write_text(f"{status}\n")
 
 	save("basedpyright", pyright_output(["/r/app/a.py"] * python_errors), 1 if python_errors else 0)
-	save("verifytypes", json.dumps({"typeCompleteness": {"completenessScore": 1.0}}), 0)
+	save("verifytypes", json.dumps({"typeCompleteness": {"completenessScore": 1.0, **SYMBOLS}}), 0)
 	save("vulture", "", 0)
 	save("tsc", "", 0)
 	save("type-coverage", '{"correctCount": 10, "totalCount": 10}', 0)
@@ -467,6 +505,35 @@ class Flow(unittest.TestCase):
 				ratchet.check("fast", directory, directory / "none.json", verdicts)
 				self.assertEqual(ratchet.final(verdicts, directory / "none.json"), ratchet.EXIT_TOOL)
 			self.assertIn("RATCHET_UNMEASURED test_count", output.getvalue())
+
+	def test_a_failed_run_prints_no_baseline(self) -> None:
+		# lending f50af18 run 947: tests errored (rc 1) and the end still printed RATCHET_STALE test_count.
+		with tempfile.TemporaryDirectory() as folder:
+			directory = Path(folder)
+			measures(directory, python_errors=0, tests=3)
+			baseline_path, verdicts = directory / "baseline.json", directory / "verdicts"
+			baseline_path.write_text(json.dumps(self.current(0, 7)))
+			with redirect_stdout(io.StringIO()) as output:
+				ratchet.check("fast", directory, baseline_path, verdicts)
+				ratchet.check("slow", directory, baseline_path, verdicts)
+				self.assertEqual(ratchet.final(verdicts, baseline_path, run_failed=True), 0)
+				self.assertEqual(ratchet.main(["final", str(verdicts), str(baseline_path), "failed"]), 0)
+			self.assertNotIn("RATCHET_STALE", output.getvalue())
+			self.assertNotIn("RATCHET_BASELINE_BEGIN", output.getvalue())
+			self.assertIn("no baseline is judged or printed", output.getvalue())
+
+	def test_a_baseline_block_holds_every_metric_or_is_refused(self) -> None:
+		every = self.current(2, 5)
+		self.assertEqual(list(json.loads(ratchet.baseline_block(every))), [m.name for m in ratchet.METRICS])
+		broken_cases: list[dict[str, object]] = [
+			{name: value for name, value in every.items() if name != "test_count"},
+			{},
+			{**every, "test_count": "5"},
+			{**every, "not_a_metric": 1},
+		]
+		for broken in broken_cases:
+			with self.assertRaises(ratchet.ToolFailed):
+				ratchet.baseline_block(broken)
 
 	def test_main_reports_a_failed_tool_and_usage(self) -> None:
 		with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:

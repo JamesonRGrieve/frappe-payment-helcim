@@ -9,7 +9,8 @@ the whole baseline to commit, printed between RATCHET_BASELINE_BEGIN and RATCHET
 once, in the tier that measured it. A metric at its best value (0, or 100%) is locked there.
 
     ratchet.py check <phase> <measure dir> <baseline> <verdict file>   judge one phase's metrics, append the verdicts
-    ratchet.py final <verdict file> <baseline>                          after the last phase: fail on stale baselines
+    ratchet.py final <verdict file> <baseline> [failed]                 after the last phase: fail on stale baselines
+                                                                        (`failed`: the run failed; judge nothing)
     ratchet.py scan <root> <out file> [<fork lines>]                    the source-scan metrics, from tracked files
     ratchet.py forklines <root> <base> <out file>                       a fork's own lines: its diff against base
     ratchet.py files <fork lines> <suffix> <all|added>                  the fork's files with that suffix, one a line
@@ -34,7 +35,7 @@ import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ElementTree
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeIs
@@ -295,6 +296,7 @@ def type_completeness(run: ToolRun, fork: Fork | None = None) -> float:
 	"""basedpyright --verifytypes --outputjson: the share of the package's public symbols with a known type, in %.
 	In fork mode, the share among the exported symbols of the modules the fork added."""
 	data = _json("verifytypes", run.output)
+	exported_symbols(data)
 	if fork is not None:
 		if run.status not in CLEAN | FOUND_ONE:
 			raise ToolFailed(f"verifytypes exited {run.status}")
@@ -306,6 +308,34 @@ def type_completeness(run: ToolRun, fork: Fork | None = None) -> float:
 	if run.status not in CLEAN | FOUND_ONE or (run.status in CLEAN) != (percent == PERFECT_PERCENT):
 		raise ToolFailed(f"verifytypes exited {run.status} at {percent}%")
 	return percent
+
+
+def exported_symbols(data: dict[str, object]) -> int:
+	"""How many public symbols verifytypes found in the package (known, ambiguous or unknown type).
+
+	None at all means verifytypes never read the package (not importable from the checkout, no py.typed, a
+	failing import). Its 0 is then no measurement, so the run ends as a failed tool with verifytypes' own
+	diagnostics rather than seeding a 0 (zephyrex_core run 883 and bookings run 1006 both read 0.0).
+	"""
+	counts = _field("verifytypes", data, "typeCompleteness", "exportedSymbolCounts")
+	if not is_object(counts):
+		raise ToolFailed("verifytypes: exportedSymbolCounts is not an object")
+	total = 0
+	for kind in ("withKnownType", "withAmbiguousType", "withUnknownType"):
+		count = counts.get(kind)
+		if not isinstance(count, int):
+			raise ToolFailed(f"verifytypes: exportedSymbolCounts.{kind} is not a whole number")
+		total += count
+	if total == 0:
+		diagnostics = data.get("generalDiagnostics")
+		messages = [
+			str(diagnostic.get("message", "")).splitlines()[0]
+			for diagnostic in (diagnostics if is_array(diagnostics) else [])
+			if is_object(diagnostic) and diagnostic.get("message")
+		][:3]
+		reason = "; ".join(messages) or "no diagnostics"
+		raise ToolFailed(f"verifytypes found no public symbols in the package: {reason}")
+	return total
 
 
 def fork_completeness(data: dict[str, object], fork: Fork) -> float:
@@ -578,9 +608,30 @@ def check(phase: Phase, directory: Path, baseline_path: Path, verdict_path: Path
 	return EXIT_REGRESSION if regressions else 0
 
 
-def final(verdict_path: Path, baseline_path: Path) -> int:
-	"""After every phase: a baseline that improved or was never seeded fails the run, with the baseline to commit."""
+def baseline_block(measured: Mapping[str, object]) -> str:
+	"""The baseline to commit, as printed: every metric with its number, in METRICS order, and nothing else.
+
+	A block missing a metric, or holding one that is not a metric, is never printed: committed, it would unseed that
+	metric or carry a name load_baseline refuses.
+	"""
+	names = [metric.name for metric in METRICS]
+	missing = [name for name in names if not isinstance(measured.get(name), int | float)]
+	unknown = sorted(set(measured) - set(names))
+	if missing or unknown:
+		raise ToolFailed(f"baseline block: missing {missing or 'none'}, unknown {unknown or 'none'}")
+	return json.dumps({name: measured[name] for name in names}, indent="\t")
+
+
+def final(verdict_path: Path, baseline_path: Path, run_failed: bool = False) -> int:
+	"""After every phase: a baseline that improved or was never seeded fails the run, with the baseline to commit.
+
+	When the run already failed (run_failed), its counts are partial: failed or errored tests move test_count, and a
+	phase may have stopped early. Nothing is judged stale and no baseline is printed; the run's own failure stands.
+	"""
 	load_baseline(baseline_path)  # refuses a baseline naming a metric that no longer exists
+	if run_failed:
+		print("ratchet: the run failed, so its counts are partial; no baseline is judged or printed")
+		return 0
 	measured: dict[str, Number] = {}
 	stale: list[str] = []
 	for line in verdict_path.read_text(encoding="utf-8").splitlines():
@@ -598,9 +649,10 @@ def final(verdict_path: Path, baseline_path: Path) -> int:
 	if not stale:
 		print("ratchet: every baseline is current")
 		return 0
+	block = baseline_block(measured)
 	print(f"RATCHET_STALE {' '.join(stale)}: commit this as .ratchet-baseline.json")
 	print("RATCHET_BASELINE_BEGIN")
-	print(json.dumps({metric.name: measured[metric.name] for metric in METRICS}, indent="\t"))
+	print(block)
 	print("RATCHET_BASELINE_END")
 	return EXIT_STALE
 
@@ -696,6 +748,8 @@ def main(argv: list[str]) -> int:
 				return check(phase, Path(directory), Path(baseline), Path(verdicts))
 			case ["final", verdicts, baseline]:
 				return final(Path(verdicts), Path(baseline))
+			case ["final", verdicts, baseline, "failed"]:
+				return final(Path(verdicts), Path(baseline), run_failed=True)
 			case ["scan", root, out]:
 				return scan(Path(root), Path(out))
 			case ["scan", root, out, lines]:

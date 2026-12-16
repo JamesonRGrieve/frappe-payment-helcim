@@ -2,6 +2,7 @@
 # Partial stub, drafted from erpnext/accounts/doctype/sales_invoice/sales_invoice.py (erpnext v16.62.0, GPL-3.0) by
 # its AST, then edited by hand. Hand-typed: the make_sales_return mapper.
 from frappe.model.document import Document
+from frappe.types import DF
 from collections.abc import Generator as _Generator
 from contextlib import contextmanager
 

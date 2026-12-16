@@ -4,8 +4,9 @@
 # The whole gate in ONE throwaway container: the Forgejo workflow runs it on every push and pull request
 # (.forgejo/workflows/ci.yml), and tools/runner-ci.sh runs the same script in a podman container on a build runner
 # while iterating. Runs as root inside the official ERPNext image the workflow pins. Steps, each stopping the gate:
-#   1. lint: ruff format --check and ruff check (pyproject.toml's settings), the ratchet's own tests, and its source
-#      scans (suppressions, unlinked TODOs, TODO(dry), doctypes without tests, !important, raw stylesheet colours);
+#   1. lint: the gate's files against frappe-devtools at DEVTOOLS_REF (sync_app check), ruff format --check and ruff
+#      check (pyproject.toml's settings), the ratchet's own tests, and its source scans (suppressions, unlinked
+#      TODOs, TODO(dry), doctypes without tests, !important, raw stylesheet colours);
 #   2. services: MariaDB and Redis inside the container (the runners have no service containers);
 #   3. apps: frappe and erpnext at prod's commits, payments at prod's commit, the app's required apps (DEPS) at their
 #      pinned commits, this checkout;
@@ -17,7 +18,8 @@
 #      run at its very end, after everything else has run, with the whole baseline to commit printed;
 #   5. install: a fresh site with erpnext, payments, the DEPS and this app;
 #   6. migrate: twice, and the second run must change nothing the app owns (fixtures converge);
-#   7. tests: every unit and integration test, with branch coverage of the app's code. The gate fails unless tests
+#   7. tests: every unit and integration test, with branch coverage of the app's code, while the site is served on
+#      its host_name (http://<SITE>:<SITE_PORT>, the name in /etc/hosts) for PDF renders. The gate fails unless tests
 #      ran, every `def test_…` in the tree is in the JUnit report, and coverage is 100% (a line may be excluded
 #      only with `# pragma: no cover` and the reason beside it). Patches and doctype dashboards are outside
 #      coverage, as frappe's own run omits them; each patch module must be imported by its dotted name in a test;
@@ -30,8 +32,8 @@
 # Copied from frappe-payment-moneris's tools/ci.sh (b29b9b5) and extended for the App Map's rule 20.
 #
 # A copy sets only the knobs below (APP, MODULE, PREFIX, SITE, DEPS, RUNTIME_PIP, TEST_PIP, PURE_TESTS, SETUP_HOOK,
-# FIXTURE_GEN, and the soft-fork knobs UPSTREAM_BASE, LINT_PATHS, FRONTEND_DIR, KNOWN_UPSTREAM_FAILURES) and changes
-# nothing else.
+# FIXTURE_GEN, DEVTOOLS_REF, and the soft-fork knobs UPSTREAM_BASE, LINT_PATHS, FRONTEND_DIR, KNOWN_UPSTREAM_FAILURES)
+# and changes nothing else; lint holds every other line to frappe-devtools' copy at DEVTOOLS_REF.
 #
 # usage (in the job container, from the checkout): bash tools/ci.sh
 {
@@ -90,6 +92,11 @@ FRONTEND_DIR=
 # the upstream commit and the failing run), or empty. A listed test may fail without failing the gate and is printed as
 # KNOWN_UPSTREAM_FAILURE; an unlisted failure stands. For a soft fork only; never for an app's own tests.
 KNOWN_UPSTREAM_FAILURES=()
+# The frappe-devtools commit (full id) whose app/ tree this gate's files must match, or empty only in the reference
+# app itself before devtools holds its files. Lint fetches it over https and runs `sync_app check` on the checkout:
+# any file that differs from the reference outside this knob block fails the gate (REFERENCE_DRIFT, rc 2). The fix is
+# `python3 -m devtools.sync_app sync <checkout>` at that commit, never a hand edit.
+DEVTOOLS_REF=981cee737b87a78ddb1a988065a72b647745f830
 # --------------------------------------------------------------------------------------------------------------------
 BENCH_DIR=/home/frappe/frappe-bench
 DB_ROOT_PASSWORD=ci-root
@@ -139,6 +146,13 @@ REDIS_PORT="${REDIS_PORT:-6379}"
 DESK_PORT="${DESK_PORT:-}"
 DESK_START_SECONDS=120
 DESK_WAIT_SECONDS=900
+# The site is served here while the tests run (6380 on Forgejo): a PDF render fetches the page's /assets from the
+# site's host_name, and a refused connection fails the render while a missing asset is ignored (lending run 613,
+# bookings 207bd78: plutoprint "Cannot read http://bookings.test/assets/…"). Upstream's CI does the same, with an
+# /etc/hosts line and host_name http://test_site:8000. It is stopped before the desk check, which reuses the port on
+# a build runner, so the desk always starts from a server of its own.
+SITE_PORT="$((REDIS_PORT + 1))"
+SITE_START_SECONDS=120
 
 # prod-frappe's pins, read from NetBox SI 188's instance extensions (frappe ext 269, erpnext ext 270, payments
 # ext 272) on 2026-12-08. Move these with prod: a bench green on other commits is not deploy proof.
@@ -247,6 +261,18 @@ lint_files=('*.py')
 [ "${#LINT_PATHS[@]}" -eq 0 ] || lint_files=("${LINT_PATHS[@]}")
 (cd "$ROOT" && tracked "${lint_files[@]}" | xargs -0 "$LINT/bin/ruff" format --check --no-cache &&
 	tracked "${lint_files[@]}" | xargs -0 "$LINT/bin/ruff" check --no-cache)
+if [ -n "$DEVTOOLS_REF" ]; then
+	[[ "$DEVTOOLS_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "DEVTOOLS_REF_NOT_PINNED $DEVTOOLS_REF"; exit 2; }
+	rm -rf /tmp/devtools && git init --quiet /tmp/devtools
+	limit 300 "fetch devtools" bash -c "git -C /tmp/devtools fetch --quiet --depth 1 \
+		https://git.zephyrex.dev/Zephyrex/frappe-devtools.git $DEVTOOLS_REF &&
+		git -C /tmp/devtools checkout --quiet FETCH_HEAD" || { echo "DEVTOOLS_FETCH_FAILED $DEVTOOLS_REF"; exit 2; }
+	(cd /tmp/devtools && limit 60 "reference check" "$BENCH_DIR/env/bin/python" -m devtools.sync_app check "$ROOT") ||
+		{ echo "REFERENCE_DRIFT: the files above differ from frappe-devtools $DEVTOOLS_REF (sync_app sync)"; exit 2; }
+	echo "reference: matches frappe-devtools $DEVTOOLS_REF"
+else
+	echo "reference: DEVTOOLS_REF is empty, the gate's files were not checked against frappe-devtools"
+fi
 rm -rf "$QUALITY" && mkdir -p "$QUALITY"
 (cd "$ROOT/tools" && limit 120 "ratchet tests" "$BENCH_DIR/env/bin/python" -m unittest discover -s . -p 'test_*.py') ||
 	{ echo "RATCHET_SELF_TEST failed"; exit 2; }
@@ -332,6 +358,9 @@ timeout_dump() {
 	tail -20 /var/log/mysql/error.log 2>/dev/null | sed 's/^/db-err: /'
 	echo "--- end dump"
 }
+# The site's name answers on loopback, for its host_name (SITE_PORT).
+printf '127.0.0.1 %s\n' "$SITE" >> /etc/hosts
+echo "hosts: $SITE -> 127.0.0.1"
 setup_hook() {
 	[ -n "$SETUP_HOOK" ] || return 0
 	limit 600 "setup $1" env SITE="$SITE" BENCH_DIR="$BENCH_DIR" DB_PORT="$DB_PORT" REDIS_PORT="$REDIS_PORT" \
@@ -441,9 +470,12 @@ step ratchets
 # Python: every module the app ships and its tools, tests included, resolving frappe and erpnext from the bench's own
 # environment; then the share of public symbols with a known type (--verifytypes needs the package's py.typed).
 # types-boto3[s3] types the boto3 S3 client for apps that use it; type checking only, never installed in the bench.
+# The extra is its own package, types-boto3-s3: an image venv without it leaves every S3 client Any, so the image's
+# venv counts only with both (work_evidence's storage.client(), FDM 2026-12-15).
 TYPES=/tmp/types
 if image_pip /opt/ci/types "basedpyright==$BASEDPYRIGHT_VERSION" && image_pip /opt/ci/types "vulture==$VULTURE_VERSION" &&
-	image_pip /opt/ci/types "types-boto3==$TYPES_BOTO3_VERSION"; then
+	image_pip /opt/ci/types "types-boto3==$TYPES_BOTO3_VERSION" &&
+	/opt/ci/types/bin/pip freeze --all 2>/dev/null | grep -qi '^types-boto3-s3=='; then
 	TYPES=/opt/ci/types
 	echo "basedpyright $BASEDPYRIGHT_VERSION, vulture $VULTURE_VERSION, types-boto3 $TYPES_BOTO3_VERSION: the image's"
 else
@@ -469,7 +501,11 @@ fork_tsconfig() {
 	printf '{"extends": "%s", "include": [%s], "exclude": []}\n' "$ROOT/tools/js/tsconfig.json" "$list" > "$out"
 }
 measure basedpyright 900 $TYPES/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" --outputjson "${fork_py[@]}"
-measure verifytypes 900 $TYPES/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" \
+# --verifytypes reads neither --pythonpath nor the project's config: it finds the package through whichever python3
+# is first on PATH, with no project root to search. So the bench's env/bin goes first on PATH, where the app is
+# installed editable (nhw run 1227: the system python3 has no new_home_warranty, so both roots were empty and it
+# reported "No py.typed file found").
+measure verifytypes 900 env PATH="$BENCH_DIR/env/bin:$PATH" $TYPES/bin/basedpyright \
 	--verifytypes "$APP" --ignoreexternal --outputjson
 if [ -n "$UPSTREAM_BASE" ]; then
 	measure vulture 300 $TYPES/bin/vulture --min-confidence "$VULTURE_MIN_CONFIDENCE" "${fork_py[@]}"
@@ -518,14 +554,14 @@ if [ -n "$js_present" ]; then
 		measure tsc 300 $JS/node_modules/.bin/tsc -p /tmp/js/tsconfig.fork.json --pretty false
 		if [ "${#fork_js_added[@]}" -gt 0 ]; then
 			fork_tsconfig /tmp/js/tsconfig.added.json "${fork_js_added[@]}"
-			measure type-coverage 300 $JS/node_modules/.bin/type-coverage -p /tmp/js/tsconfig.added.json --strict --json-output
+			measure type-coverage 300 $JS/node_modules/.bin/type-coverage -p /tmp/js/tsconfig.added.json --strict --detail --json-output
 		else
 			echo '{"correctCount": 0, "totalCount": 0}' > "$QUALITY/type-coverage.out"; echo 0 > "$QUALITY/type-coverage.rc"
 		fi
 		measure biome 300 $JS/node_modules/.bin/biome lint --reporter=github --error-on-warnings "${fork_js[@]}"
 	else
 		measure tsc 300 $JS/node_modules/.bin/tsc -p "$ROOT/tools/js/tsconfig.json" --pretty false
-		measure type-coverage 300 $JS/node_modules/.bin/type-coverage -p "$ROOT/tools/js/tsconfig.json" --strict --json-output
+		measure type-coverage 300 $JS/node_modules/.bin/type-coverage -p "$ROOT/tools/js/tsconfig.json" --strict --detail --json-output
 		measure biome 300 bash -c "git -c safe.directory='*' ls-files -z -- '*.js' ':(exclude,glob)**/vendor/**' |
 	{ mapfile -d '' files; $JS/node_modules/.bin/biome lint --reporter=github --error-on-warnings \"\${files[@]}\"; }"
 	fi
@@ -536,12 +572,67 @@ fi
 cd /
 # Any diagnostics, in full, for whoever lowers the counts; then the verdicts. A regression ends the gate here, in
 # the fast tier, before the site is built (Code Quality and Testing: slow tests run only after the fast tier passes).
-"$BENCH_DIR/env/bin/python" -c "import json,sys
-for d in json.load(open(sys.argv[1])).get('generalDiagnostics', []):
-    if d.get('severity') == 'error': print(f\"{d['file']}:{d['range']['start']['line'] + 1}: {d.get('rule', '')} {d['message'].splitlines()[0]}\")" \
-	"$QUALITY/basedpyright.out" 2>/dev/null | sed "s#^$ROOT/##" | sort || true
-# No cap: an owner fixes findings only from this log (checkers never run on a desktop), so every line is printed.
-{ cat "$QUALITY/vulture.out" "$QUALITY/tsc.out" "$QUALITY/biome.out" 2>/dev/null | sed "s#^$ROOT/##"; } || true
+# No cap: an owner fixes findings only from this log (checkers never run on a desktop), and a capped printout hid
+# every regression past it (vin-storyteller run 951: none of its +32 Python findings shown). basedpyright's errors,
+# tsc's, Biome's and vulture's are printed as one list in the form `file:line: rule message`, sorted by file, then by
+# line as a number. Each message is its first line; a checker's output that does not parse is printed whole after it,
+# and so is verifytypes' whenever it did not read the package.
+"$BENCH_DIR/env/bin/python" - "$ROOT" "$QUALITY" <<'FINDINGS' || true
+import json, re, sys
+from pathlib import Path
+
+root, quality = sys.argv[1].rstrip("/") + "/", Path(sys.argv[2])
+findings, unparsed = [], []
+
+def read(name):
+	path = quality / name
+	return path.read_text(errors="replace") if path.is_file() else ""
+
+def add(path, line, rule, message):
+	path = path[len(root):] if path.startswith(root) else path
+	findings.append((path, int(line), f"{path}:{line}: {rule} {message.splitlines()[0] if message else ''}".rstrip()))
+
+try:
+	for d in json.loads(read("basedpyright.out") or "{}").get("generalDiagnostics", []):
+		if d.get("severity") == "error":
+			add(d["file"], d["range"]["start"]["line"] + 1, d.get("rule", ""), d.get("message", ""))
+except (ValueError, KeyError, TypeError):
+	unparsed.append(("basedpyright", read("basedpyright.out")))
+for name, pattern in (
+	("tsc", r"^(?P<path>.+?)\((?P<line>\d+),\d+\): error (?P<rule>TS\d+): (?P<message>.*)$"),
+	("biome", r"^::\w+ title=(?P<rule>[^,]*),file=(?P<path>[^,]+),line=(?P<line>\d+)[^:]*::(?P<message>.*)$"),
+	("vulture", r"^(?P<path>.+?):(?P<line>\d+): (?P<message>.*?)(?P<rule>)$"),
+):
+	for text in read(f"{name}.out").splitlines():
+		match = re.match(pattern, text)
+		if match:
+			add(match["path"], match["line"], match["rule"] or name, match["message"])
+		elif text.strip() and not text.startswith(" "):
+			unparsed.append((name, text))
+for _, _, text in sorted(findings, key=lambda finding: finding[:2]):
+	print(text)
+for name, text in unparsed:
+	print(f"{name}: {text.replace(root, '')}")
+# verifytypes: its public symbol counts when it read the package. When it did not (no symbols, output that is not
+# its JSON report, or an exit other than 0 or 1), its whole output and stderr, since the cause is in them and the
+# gate log otherwise shows only "verifytypes: exit 1, 41 lines" (compliance run 1066, meta run 1064).
+status, out, err = read("verifytypes.rc").strip(), read("verifytypes.out"), read("verifytypes.err")
+try:
+	counts = json.loads(out)["typeCompleteness"]["exportedSymbolCounts"]
+	kinds = [int(counts[kind]) for kind in ("withKnownType", "withAmbiguousType", "withUnknownType")]
+except (ValueError, KeyError, TypeError):
+	kinds = []
+if status in {"0", "1"} and sum(kinds) > 0:
+	print(f"verifytypes: {sum(kinds)} public symbols: {kinds[0]} known, {kinds[1]} ambiguous, {kinds[2]} unknown type")
+	print(f"verifytypes: read {json.loads(out)['typeCompleteness'].get('moduleRootDirectory', '')}")
+elif status:
+	print(f"verifytypes: exit {status}, did not read the package; its output and stderr, whole:")
+	for text in (out + err).splitlines():
+		print(f"verifytypes: {text.replace(root, '')}")
+FINDINGS
+# type-coverage --detail's report, whole: its untyped identifiers with file, line and name (the field layout varies by
+# version, so it is printed as it is rather than parsed; webshop run 23).
+{ cat "$QUALITY/type-coverage.out" 2>/dev/null | sed "s#$ROOT/##g"; } || true
 fast_status=0
 $RATCHET check fast "$QUALITY" "$BASELINE" "$QUALITY/verdicts.jsonl" || fast_status=$?
 case $fast_status in
@@ -555,9 +646,25 @@ install_apps="--install-app erpnext --install-app payments"
 for dep_name in "${dep_names[@]}"; do
 	install_apps+=" --install-app $dep_name"
 done
-frappe_limit 2400 "new-site" "bench new-site $SITE --db-root-password $DB_ROOT_PASSWORD --admin-password ci-admin --mariadb-user-host-login-scope=localhost $install_apps --install-app $APP >new-site.log 2>&1"
-as_frappe "bench --site $SITE set-config allow_tests true"
-setup_hook site
+# A failed install would otherwise end the gate with exit 1 and nothing printed: new-site's output goes to its log
+# (compliance f5f6335, construction 24d60bd). On any failure here the gate prints INSTALL_FAILED with the command,
+# the last 60 lines of new-site's log, and the tail of each bench, site and database log, then exits 1.
+install_failed() {
+	local status=$?
+	echo "INSTALL_FAILED $1 (exit $status) $(date -u +%T)"
+	tail -60 "$BENCH_DIR/new-site.log" 2>/dev/null | sed 's/^/new-site: /' || true
+	local log
+	for log in "$BENCH_DIR"/logs/*.log "$BENCH_DIR/sites/$SITE"/logs/*.log /var/log/mysql/error.log; do
+		[ -s "$log" ] || continue
+		echo "--- ${log#"$BENCH_DIR"/} (last 40 lines)"
+		tail -40 "$log" || true
+	done
+	exit 1
+}
+frappe_limit 2400 "new-site" "bench new-site $SITE --db-root-password $DB_ROOT_PASSWORD --admin-password ci-admin --mariadb-user-host-login-scope=localhost $install_apps --install-app $APP >new-site.log 2>&1" ||
+	install_failed new-site
+as_frappe "bench --site $SITE set-config allow_tests true" || install_failed "set-config allow_tests"
+setup_hook site || install_failed "setup site"
 
 step migrate
 # Twice: the second run proves the fixtures and patches converge instead of piling up.
@@ -616,6 +723,17 @@ skip_covered = True
 fail_under = 100
 RC
 chown "$(id -u frappe):$(id -g frappe)" "$BENCH_DIR/sites/.coveragerc"
+as_frappe "bench --site $SITE set-config host_name http://$SITE:$SITE_PORT"
+echo "   $(date -u +%T) $STEP:bench serve"
+su frappe -s /bin/bash -c "cd $BENCH_DIR && exec bench serve --port $SITE_PORT --noreload" >/tmp/site-serve.log 2>&1 &
+site_serve=$!
+for _ in $(seq "$SITE_START_SECONDS"); do
+	(exec 3<>"/dev/tcp/127.0.0.1/$SITE_PORT") 2>/dev/null && break
+	sleep 1
+done
+(exec 3<>"/dev/tcp/127.0.0.1/$SITE_PORT") 2>/dev/null ||
+	{ echo "SITE_SERVE_DOWN: bench serve never listened on $SITE_PORT"; cat /tmp/site-serve.log; exit 2; }
+echo "site $SITE served at http://$SITE:$SITE_PORT"
 set +e
 frappe_limit 3600 "run-tests" "bench --site $SITE run-tests --app $APP --coverage --junit-xml-output $JUNIT" 2>&1 | tee "$LOG"
 rc=${PIPESTATUS[0]}
@@ -629,7 +747,8 @@ if [ "$rc" != 0 ] && [ "${#KNOWN_UPSTREAM_FAILURES[@]}" -gt 0 ] && [ -s "$JUNIT"
 	for test in "${failed[@]}"; do
 		evidence=""
 		for known in "${KNOWN_UPSTREAM_FAILURES[@]}"; do
-			[ "${known%% *}" = "$test" ] && evidence="${known#* }"
+			# A failing subTest is reported as "<test> (key='value')"; it matches its test's entry (insights run 10).
+			[ "${known%% *}" = "${test%% (*}" ] && evidence="${known#* }"
 		done
 		if [ -n "$evidence" ]; then
 			echo "KNOWN_UPSTREAM_FAILURE $test ($evidence)"
@@ -655,17 +774,26 @@ if [ -n "$PURE_TESTS" ]; then
 	grep -q '^STEP_TIMEOUT ' "$LOG" && exit 10
 	# A failing pure suite never overwrites a site failure's code.
 	[ "$pure_rc" = 0 ] || { echo "PURE_TESTS_FAILED rc=$pure_rc"; [ "$rc" = 0 ] && rc=2; }
-	grep -Eq "^[1-9][0-9]* passed" "$LOG" || { echo "NO_PURE_TESTS_RAN"; rc=3; }
+	# Tests ran when pytest's last summary line counts any passed, failed or errored, in whatever order it lists them
+	# ("2 failed, 9 passed in 1.2s"; a "^N passed" match missed that and turned social_publishing run 1234's
+	# PURE_TESTS_FAILED into rc 3). Like the pure failure, it never overwrites an earlier failure's code.
+	pure_ran="$(grep -E '^(=+ )?[0-9]+ [a-z]+.* in [0-9.]+s( \([0-9:]+\))?( =+)?$' "$LOG" | tail -1 |
+		grep -Eo '[0-9]+ (passed|failed|errors?)\b' | awk '{ n += $1 } END { print n + 0 }' || true)"
+	[ "${pure_ran:-0}" -gt 0 ] || { echo "NO_PURE_TESTS_RAN"; [ "$rc" = 0 ] && rc=3; }
 fi
+# su's child is the server (bench execs into frappe's serve), so it is stopped by parent, as the desk's is below.
+pkill -P "$site_serve" || true
+wait "$site_serve" || true
 # Each defined test is keyed by its file's module and its name, so two files with a test of the same name count as two
 # (a name-only sort -u merged them: inventory 166 names for 168 tests, referrals 139 for 140). A JUnit testcase
 # matches when its classname has the module as a dotted segment (unittest's <module>.<Class>, pytest's dotted path)
-# and its name is the test's; pytest names a parametrized case test_x[…].
+# and its name is the test's; pytest names a parametrized case test_x[…], and unittest a failing subTest
+# "test_x (key='value')" with no plain test_x entry (insights run 9).
 mapfile -t DEFINED_TESTS < <(cd "$ROOT" && tracked "${test_dirs[@]}" | grep -z '/test_[^/]*\.py$' |
 	xargs -0 grep -HoP '^\s*def \Ktest_\w+' | sed -E 's#^(.*/)?([^/]+)\.py:#\2 #' | sort -u)
 for entry in "${DEFINED_TESTS[@]}"; do
 	read -r module test <<<"$entry"
-	grep -Eqs "classname=\"([^\"]*\.)?$module(\.[^\"]*)?\" name=\"$test(\"|\[)" "$JUNIT" "$PURE_JUNIT" ||
+	grep -Eqs "classname=\"([^\"]*\.)?$module(\.[^\"]*)?\" name=\"$test(\"|\[| \()" "$JUNIT" "$PURE_JUNIT" ||
 		{ echo "TEST_NOT_RUN $module.$test"; rc=4; }
 done
 # Coverage never measures patches (frappe omits them), so every tracked patch module must be imported by name in a
@@ -761,7 +889,11 @@ fi
 
 # Last: a baseline that improved, or was never seeded, fails the run (the checkout is read-only, so the owner commits
 # the printed baseline). Run after everything else so one run gives the whole baseline.
-$RATCHET final "$QUALITY/verdicts.jsonl" "$BASELINE" || [ "$rc" != 0 ] || rc=9
+# A run that already failed has partial counts (an errored test moves test_count), so its end judges nothing and
+# prints no baseline (lending f50af18 run 947 printed RATCHET_STALE test_count after 7 test errors).
+final_args=()
+[ "$rc" = 0 ] || final_args=(failed)
+$RATCHET final "$QUALITY/verdicts.jsonl" "$BASELINE" "${final_args[@]}" || [ "$rc" != 0 ] || rc=9
 if [ "${no_lock:-0}" = 1 ]; then
 	echo "RATCHET_NO_LOCK: commit this as tools/js/pnpm-lock.yaml"
 	echo "RATCHET_LOCK_BEGIN"; cat /tmp/js/pnpm-lock.yaml; echo "RATCHET_LOCK_END"

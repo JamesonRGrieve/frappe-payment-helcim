@@ -35,6 +35,8 @@ stubPath = "tools/types/python"
 exclude = ["tools/types/python"]
 reportMissingTypeStubs = "error"
 reportUnnecessaryTypeIgnoreComment = "error"
+# Frappe's public API uses underscore names (`_dict`, `_`): FDM 2026-12-15.
+reportPrivateUsage = false
 
 [tool.ruff]
 line-length = 110
