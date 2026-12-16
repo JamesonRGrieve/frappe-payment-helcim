@@ -2,12 +2,13 @@
 # Partial stub, drafted from frappe/database/database.py (frappe v16.62.2, MIT) by its AST, then edited by hand.
 # Hand-typed here: sql, get_value, get_values, get_single_value, set_value, set_single_value, get_singles_dict,
 # exists, count, delete, commit, rollback, savepoint, escape and the transaction callback managers. `FieldValue`,
-# `Filters` and `Row` are stub-only names: import them under TYPE_CHECKING only.
+# `Filters`, `Row`, `QueryText`, `SqlQuery` and `SqlValues` are stub-only names: import them under TYPE_CHECKING
+# only.
 import datetime
 from collections.abc import Generator as _Generator
 from collections.abc import Mapping
 from contextlib import contextmanager
-from typing import overload
+from typing import Protocol, overload
 
 from _typeshed import Incomplete
 
@@ -17,6 +18,21 @@ type Filters = str | int | Mapping[str, object] | Sequence[object] | None
 """A document name, a {field: value or [operator, value]} map, or a list of [field, operator, value] rows."""
 type Row = _dict[str, FieldValue | None]
 """One row as a frappe._dict (as_dict=True, get_all/get_list fields=)."""
+
+
+class QueryText(Protocol):
+	"""A frappe.qb query (a pypika QueryBuilder), as sql takes it: anything that renders its SQL."""
+
+	def get_sql(self) -> str: ...
+
+
+# frappe's own `Query` and `QueryValues` (frappe/database/utils.py) name untyped pypika classes and bare
+# containers, so sql's type was partially unknown in every app that calls it (FDM, 2026-12-16). These are fully
+# known.
+type SqlQuery = str | QueryText
+"""A SQL string, or a frappe.qb query."""
+type SqlValues = Sequence[object] | Mapping[str, object] | None
+"""Positional values (tuple or list) for %s, or a {name: value} map for %(name)s."""
 import itertools
 import json
 import random
@@ -32,7 +48,7 @@ from pypika.queries import QueryBuilder, Table
 import frappe
 import frappe.defaults
 from frappe import _, _dict
-from frappe.database.utils import DefaultOrderBy, EmptyQueryValues, FallBackDateTimeStr, FilterValue, LazyMogrify, Query, QueryValues, convert_to_value, get_doctype_sort_info, get_query_type, is_query_type
+from frappe.database.utils import DefaultOrderBy, EmptyQueryValues, FallBackDateTimeStr, FilterValue, LazyMogrify, convert_to_value, get_doctype_sort_info, get_query_type, is_query_type
 from frappe.exceptions import DoesNotExistError, ImplicitCommitError
 from frappe.monitor import TRACE_ID_PATTERN, get_trace_id
 from frappe.query_builder import Case
@@ -81,15 +97,15 @@ class Database:
 	def use(self, db_name: Incomplete) -> Incomplete: ...
 	def get_connection(self) -> Incomplete: ...
 	def get_database_size(self) -> Incomplete: ...
-	def _transform_query(self, query: Query, values: QueryValues) -> tuple: ...
+	def _transform_query(self, query: SqlQuery, values: SqlValues) -> tuple: ...
 	def _transform_result(self, result: list[tuple] | tuple[tuple]) -> tuple[tuple]: ...
 	def _clean_up(self) -> Incomplete: ...
 	# database.py:200. as_dict gives frappe._dict rows, as_list lists, pluck the first column, otherwise tuples.
 	@overload
 	def sql(
 		self,
-		query: Query,
-		values: QueryValues = ...,
+		query: SqlQuery,
+		values: SqlValues = ...,
 		*,
 		as_dict: Literal[True, 1],
 		as_list: Literal[False, 0] = ...,
@@ -105,8 +121,8 @@ class Database:
 	@overload
 	def sql(
 		self,
-		query: Query,
-		values: QueryValues = ...,
+		query: SqlQuery,
+		values: SqlValues = ...,
 		*,
 		as_dict: Literal[False, 0] = ...,
 		as_list: Literal[True, 1],
@@ -122,8 +138,8 @@ class Database:
 	@overload
 	def sql(
 		self,
-		query: Query,
-		values: QueryValues = ...,
+		query: SqlQuery,
+		values: SqlValues = ...,
 		*,
 		as_dict: Literal[False, 0] = ...,
 		as_list: Literal[False, 0] = ...,
@@ -139,8 +155,8 @@ class Database:
 	@overload
 	def sql(
 		self,
-		query: Query,
-		values: QueryValues = ...,
+		query: SqlQuery,
+		values: SqlValues = ...,
 		*,
 		as_dict: Literal[False, 0] = ...,
 		as_list: Literal[False, 0] = ...,
@@ -156,8 +172,8 @@ class Database:
 	@overload
 	def sql(
 		self,
-		query: Query,
-		values: QueryValues = ...,
+		query: SqlQuery,
+		values: SqlValues = ...,
 		*,
 		as_dict: bool | int = ...,
 		as_list: bool | int = ...,
@@ -173,9 +189,9 @@ class Database:
 	def _return_as_iterator(self, *, pluck: Incomplete, as_dict: Incomplete, as_list: Incomplete, update: Incomplete) -> Incomplete: ...
 	def execute_query(self, query: Incomplete, values: Incomplete = ...) -> Incomplete: ...
 	def _log_query(self, mogrified_query: str, query_type: str, debug: bool = ..., unmogrified_query: str = ...) -> None: ...
-	def log_query(self, query: str, query_type: str, values: QueryValues = ..., debug: bool = ...) -> str: ...
-	def mogrify(self, query: Query, values: QueryValues) -> Incomplete: ...
-	def lazy_mogrify(self, query: Query, values: QueryValues) -> LazyMogrify: ...
+	def log_query(self, query: str, query_type: str, values: SqlValues = ..., debug: bool = ...) -> str: ...
+	def mogrify(self, query: SqlQuery, values: SqlValues) -> Incomplete: ...
+	def lazy_mogrify(self, query: SqlQuery, values: SqlValues) -> LazyMogrify: ...
 	def explain_query(self, query: Incomplete, values: Incomplete = ...) -> Incomplete: ...
 	def sql_list(self, query: Incomplete, values: Incomplete = ..., debug: Incomplete = ..., **kwargs: Incomplete) -> Incomplete: ...
 	def sql_ddl(self, query: Incomplete, debug: Incomplete = ...) -> Incomplete: ...

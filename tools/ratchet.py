@@ -8,7 +8,9 @@ so the gate never writes the baseline: an improvement, or a metric with no basel
 the whole baseline to commit, printed between RATCHET_BASELINE_BEGIN and RATCHET_BASELINE_END. A regression fails at
 once, in the tier that measured it. A metric at its best value (0, or 100%) is locked there.
 
-    ratchet.py check <phase> <measure dir> <baseline> <verdict file>   judge one phase's metrics, append the verdicts
+    ratchet.py check <phase> <measure dir> <baseline> <verdict file> [<root>]
+                                                                        judge one phase's metrics, append the verdicts;
+                                                                        a regression lists its findings under it
     ratchet.py final <verdict file> <baseline> [failed]                 after the last phase: fail on stale baselines
                                                                         (`failed`: the run failed; judge nothing)
     ratchet.py scan <root> <out file> [<fork lines>]                    the source-scan metrics, from tracked files
@@ -410,6 +412,111 @@ def biome_findings(run: ToolRun, fork: Fork | None = None) -> int:
 	return len(owned_findings(lines, BIOME_AT, fork))
 
 
+# ---- a regressed metric's own findings ---------------------------------------------------------------------------
+# Printed under its RATCHET_REGRESSION line, so a log read from its end shows which findings a regressed metric has
+# (inventory run 1364: js_lint 30 -> 31, with no Biome diagnostic among the last lines; FDM, 2026-12-16). Each is
+# `path:line: rule message`; at most FINDINGS_SHOWN of one metric, since the gate's whole list is printed above.
+FINDINGS_SHOWN = 40
+TSC_FINDING = re.compile(r"^(?P<path>.+?)\((?P<line>\d+),\d+\): error (?P<rule>TS\d+): (?P<message>.*)$")
+BIOME_FINDING = re.compile(
+	r"^::\w+ title=(?P<rule>[^,]*),file=(?P<path>[^,]+),line=(?P<line>\d+)[^:]*::(?P<message>.*)$"
+)
+VULTURE_FINDING = re.compile(r"^(?P<path>.+?):(?P<line>\d+): (?P<message>.*)$")
+
+
+def finding(path: str, line: int | None, rule: str, message: str) -> str:
+	"""One finding as the gate prints it: `path:line: rule message`, the message's first line only."""
+	first = message.splitlines()[0] if message else ""
+	return f"{path}:{'?' if line is None else line}: {rule} {first}".rstrip()
+
+
+def pyright_listing(run: ToolRun, tests: bool, fork: Fork | None = None) -> list[str]:
+	"""The error diagnostics pyright_errors counts, one finding each."""
+	diagnostics = _field("basedpyright", _json("basedpyright", run.output), "generalDiagnostics")
+	listed: list[str] = []
+	for item in diagnostics if is_array(diagnostics) else []:
+		if not is_object(item) or item.get("severity") != "error":
+			continue
+		path, line = str(item.get("file", "")), diagnostic_line(item)
+		if is_test_path(path) == tests and (fork is None or fork.owns(path, line)):
+			listed.append(finding(path, line, str(item.get("rule", "")), str(item.get("message", ""))))
+	return listed
+
+
+def pattern_listing(
+	lines: Iterable[str], pattern: re.Pattern[str], rule: str, fork: Fork | None
+) -> list[str]:
+	"""Each counted line as a finding; a line the pattern doesn't read is kept as it is (outside fork mode)."""
+	listed: list[str] = []
+	for text in lines:
+		found = pattern.match(text)
+		if found is None:
+			if fork is None:
+				listed.append(text)
+			continue
+		path, line = found.group("path"), int(found.group("line"))
+		if fork is None or fork.owns(path, line):
+			named = found.groupdict().get("rule") or rule
+			listed.append(finding(path, line, named, found.group("message")))
+	return listed
+
+
+def tsc_listing(run: ToolRun, fork: Fork | None = None) -> list[str]:
+	lines = [line for line in run.output.splitlines() if TSC_ERROR.search(line)]
+	return pattern_listing(lines, TSC_FINDING, "tsc", fork)
+
+
+def biome_listing(run: ToolRun, fork: Fork | None = None) -> list[str]:
+	lines = [line for line in run.output.splitlines() if line.startswith(("::error", "::warning"))]
+	return pattern_listing(lines, BIOME_FINDING, "biome", fork)
+
+
+def vulture_listing(run: ToolRun, fork: Fork | None = None) -> list[str]:
+	lines = [line for line in run.output.splitlines() if line.strip()]
+	return pattern_listing(lines, VULTURE_FINDING, "vulture", fork)
+
+
+def completeness_listing(run: ToolRun, fork: Fork | None = None) -> list[str]:
+	"""verifytypes: each public symbol without a fully known type (compliance lost 0.04 points and could not see which
+	symbol to type; FDM, 2026-12-16), at its first diagnostic's place, with that diagnostic's first line."""
+	report = _json("verifytypes", run.output).get("typeCompleteness")
+	symbols = report.get("symbols") if is_object(report) else None
+	added = fork_files(fork, ".py", "added") if fork is not None else []
+	modules = tuple(f"{module_name(path)}." for path in added) if fork is not None else ("",)
+	listed: list[str] = []
+	for symbol in symbols if is_array(symbols) else []:
+		if not is_object(symbol) or symbol.get("isExported") is not True:
+			continue
+		name = str(symbol.get("name", ""))
+		known, ambiguous = symbol.get("isTypeKnown") is True, symbol.get("isTypeAmbiguous") is True
+		if (known and not ambiguous) or not name.startswith(modules):
+			continue
+		diagnostics = symbol.get("diagnostics")
+		first: dict[str, object] = {}
+		for item in diagnostics if is_array(diagnostics) else []:
+			if is_object(item):
+				first = item
+				break
+		path, line = str(first.get("file", name)), diagnostic_line(first)
+		message = str(first.get("message", ""))
+		described = f"{name}: {message}" if message else name
+		listed.append(finding(path, line, "ambiguous" if known else "unknown", described))
+	return listed
+
+
+def type_coverage_listing(run: ToolRun, _fork: Fork | None = None) -> list[str]:
+	"""type-coverage --detail: each identifier without a known type (its JSON lines count from 0)."""
+	data = _json("type-coverage", run.output)
+	listed: list[str] = []
+	for value in data.values():
+		for item in value if is_array(value) else []:
+			if is_object(item) and "filePath" in item:
+				line = item.get("line")
+				number = line + 1 if isinstance(line, int) else None
+				listed.append(finding(str(item["filePath"]), number, "untyped", str(item.get("text", ""))))
+	return listed
+
+
 XML_DECLARATION = re.compile(r"<\?xml[^>]*\?>")
 
 
@@ -464,9 +571,14 @@ class Metric:
 	phase: Phase
 	measure: Callable[[Path], Number]
 	meaning: str
+	findings: Callable[[Path], list[str]] | None = None
 
 
 def _run(name: str, parse: Callable[[ToolRun, Fork | None], Number]) -> Callable[[Path], Number]:
+	return lambda directory: parse(read_run(directory, name), load_fork(directory))
+
+
+def _list(name: str, parse: Callable[[ToolRun, Fork | None], list[str]]) -> Callable[[Path], list[str]]:
 	return lambda directory: parse(read_run(directory, name), load_fork(directory))
 
 
@@ -481,6 +593,7 @@ METRICS: tuple[Metric, ...] = (
 		"fast",
 		_run("basedpyright", lambda run, fork: pyright_errors(run, tests=False, fork=fork)),
 		"basedpyright --strict errors in the app's own modules and tools",
+		_list("basedpyright", lambda run, fork: pyright_listing(run, tests=False, fork=fork)),
 	),
 	Metric(
 		"python_test_type_errors",
@@ -488,6 +601,7 @@ METRICS: tuple[Metric, ...] = (
 		"fast",
 		_run("basedpyright", lambda run, fork: pyright_errors(run, tests=True, fork=fork)),
 		"basedpyright --strict errors in test modules",
+		_list("basedpyright", lambda run, fork: pyright_listing(run, tests=True, fork=fork)),
 	),
 	Metric(
 		"python_type_completeness",
@@ -495,6 +609,7 @@ METRICS: tuple[Metric, ...] = (
 		"fast",
 		_run("verifytypes", type_completeness),
 		"% of the package's public symbols with a known type (basedpyright --verifytypes)",
+		_list("verifytypes", completeness_listing),
 	),
 	Metric(
 		"python_dead_code",
@@ -502,6 +617,7 @@ METRICS: tuple[Metric, ...] = (
 		"fast",
 		_run("vulture", vulture_findings),
 		"vulture findings at --min-confidence 80",
+		_list("vulture", vulture_listing),
 	),
 	Metric(
 		"js_type_errors",
@@ -509,6 +625,7 @@ METRICS: tuple[Metric, ...] = (
 		"fast",
 		_run("tsc", tsc_errors),
 		"tsc --strict --checkJs errors in desk scripts",
+		_list("tsc", tsc_listing),
 	),
 	Metric(
 		"js_type_coverage",
@@ -516,9 +633,15 @@ METRICS: tuple[Metric, ...] = (
 		"fast",
 		_run("type-coverage", lambda run, _fork: js_type_coverage(run)),
 		"% of desk-script identifiers with a known type (type-coverage --strict)",
+		_list("type-coverage", type_coverage_listing),
 	),
 	Metric(
-		"js_lint", "decrease", "fast", _run("biome", biome_findings), "Biome lint diagnostics in desk scripts"
+		"js_lint",
+		"decrease",
+		"fast",
+		_run("biome", biome_findings),
+		"Biome lint diagnostics in desk scripts",
+		_list("biome", biome_listing),
 	),
 	Metric(
 		"suppressions",
@@ -571,12 +694,42 @@ def judge(metric: Metric, old: Number | None, current: Number) -> Verdict:
 	return Verdict(metric.name, "improved" if better else "regression", old, current)
 
 
+# A metric whose measuring changed gets a new method number. The baseline records each metric's method under
+# METHODS_KEY; a baseline value measured by an older method (or with no record: method 1) is not judged against the
+# new one but reseeded (rc 9, the value printed), with no hand edit. Method 2 of python_type_completeness: verifytypes
+# reads the bench's install (nhw f8249e2); before it, a baseline could hold 100.0 for a package never read (webshop
+# and insights against 64.8 and 30.8; FDM, 2026-12-16).
+METHODS_KEY = "methods"
+METHODS: dict[str, int] = {"python_type_completeness": 2}
+
+
+def load_methods(path: Path) -> dict[str, int]:
+	"""The method each metric's baseline value was measured by, as the baseline records it (absent: method 1)."""
+	if not path.is_file():
+		return {}
+	recorded = _json("baseline", path.read_text(encoding="utf-8")).get(METHODS_KEY)
+	if recorded is None:
+		return {}
+	if not is_object(recorded):
+		raise ToolFailed(f"baseline: {METHODS_KEY} is not an object")
+	methods: dict[str, int] = {}
+	names = {metric.name for metric in METRICS}
+	for key, value in recorded.items():
+		if key not in names or not isinstance(value, int) or isinstance(value, bool):
+			raise ToolFailed(f"baseline: {METHODS_KEY}.{key} is not a metric's method number")
+		methods[key] = value
+	return methods
+
+
 def load_baseline(path: Path) -> dict[str, Number]:
 	if not path.is_file():
 		return {}
 	data = _json("baseline", path.read_text(encoding="utf-8"))
+	load_methods(path)
 	baseline: dict[str, Number] = {}
 	for key, value in data.items():
+		if key == METHODS_KEY:
+			continue
 		if not isinstance(value, int | float) or isinstance(value, bool):
 			raise ToolFailed(f"baseline: {key} is not a number")
 		baseline[key] = value
@@ -586,13 +739,30 @@ def load_baseline(path: Path) -> dict[str, Number]:
 	return baseline
 
 
-def check(phase: Phase, directory: Path, baseline_path: Path, verdict_path: Path) -> int:
-	baseline = load_baseline(baseline_path)
+def regressed_findings(metric: Metric, directory: Path, root: str = "") -> list[str]:
+	"""A regressed metric's own findings to print under its RATCHET_REGRESSION line, paths relative to root."""
+	if metric.findings is None:
+		return []
+	prefix = root.rstrip("/") + "/" if root else ""
+	listed = [text.removeprefix(prefix) for text in metric.findings(directory)]
+	count = str(len(listed))
+	if len(listed) > FINDINGS_SHOWN:
+		count = f"the first {FINDINGS_SHOWN} of {count} (all are listed above)"
+	return [f"RATCHET_FINDINGS {metric.name}: {count}", *(f"  {text}" for text in listed[:FINDINGS_SHOWN])]
+
+
+def check(phase: Phase, directory: Path, baseline_path: Path, verdict_path: Path, root: str = "") -> int:
+	baseline, methods = load_baseline(baseline_path), load_methods(baseline_path)
 	verdicts: list[Verdict] = []
 	for metric in METRICS:
 		if metric.phase != phase:
 			continue
-		verdict = judge(metric, baseline.get(metric.name), metric.measure(directory))
+		old = baseline.get(metric.name)
+		was, now = methods.get(metric.name, 1), METHODS.get(metric.name, 1)
+		if old is not None and was != now:
+			print(f"ratchet {metric.name}: baseline {old} is from method {was}; reseeded by method {now}")
+			old = None
+		verdict = judge(metric, old, metric.measure(directory))
 		verdicts.append(verdict)
 		print(
 			f"ratchet {verdict.name}: {verdict.current} (baseline {verdict.old}) {verdict.kind}  [{metric.meaning}]"
@@ -603,13 +773,16 @@ def check(phase: Phase, directory: Path, baseline_path: Path, verdict_path: Path
 				json.dumps({"name": verdict.name, "kind": verdict.kind, "current": verdict.current}) + "\n"
 			)
 	regressions = [verdict for verdict in verdicts if verdict.kind == "regression"]
+	by_name = {metric.name: metric for metric in METRICS}
 	for verdict in regressions:
 		print(f"RATCHET_REGRESSION {verdict.name} {verdict.old} -> {verdict.current}")
+		for text in regressed_findings(by_name[verdict.name], directory, root):
+			print(text)
 	return EXIT_REGRESSION if regressions else 0
 
 
 def baseline_block(measured: Mapping[str, object]) -> str:
-	"""The baseline to commit, as printed: every metric with its number, in METRICS order, and nothing else.
+	"""The baseline to commit, as printed: every metric with its number, in METRICS order, then the methods record.
 
 	A block missing a metric, or holding one that is not a metric, is never printed: committed, it would unseed that
 	metric or carry a name load_baseline refuses.
@@ -619,7 +792,9 @@ def baseline_block(measured: Mapping[str, object]) -> str:
 	unknown = sorted(set(measured) - set(names))
 	if missing or unknown:
 		raise ToolFailed(f"baseline block: missing {missing or 'none'}, unknown {unknown or 'none'}")
-	return json.dumps({name: measured[name] for name in names}, indent="\t")
+	block: dict[str, object] = {name: measured[name] for name in names}
+	block[METHODS_KEY] = dict(METHODS)
+	return json.dumps(block, indent="\t")
 
 
 def final(verdict_path: Path, baseline_path: Path, run_failed: bool = False) -> int:
@@ -746,6 +921,8 @@ def main(argv: list[str]) -> int:
 		match argv:
 			case ["check", ("fast" | "slow") as phase, directory, baseline, verdicts]:
 				return check(phase, Path(directory), Path(baseline), Path(verdicts))
+			case ["check", ("fast" | "slow") as phase, directory, baseline, verdicts, root]:
+				return check(phase, Path(directory), Path(baseline), Path(verdicts), root)
 			case ["final", verdicts, baseline]:
 				return final(Path(verdicts), Path(baseline))
 			case ["final", verdicts, baseline, "failed"]:

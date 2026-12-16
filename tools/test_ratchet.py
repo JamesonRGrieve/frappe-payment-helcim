@@ -458,7 +458,7 @@ class Flow(unittest.TestCase):
 			directory = Path(folder)
 			measures(directory, python_errors=python_errors, tests=tests)
 			baseline_path, verdicts = directory / "baseline.json", directory / "verdicts"
-			baseline_path.write_text(json.dumps(baseline))
+			baseline_path.write_text(json.dumps({**baseline, ratchet.METHODS_KEY: ratchet.METHODS}))
 			output = io.StringIO()
 			with redirect_stdout(output):
 				fast = ratchet.check("fast", directory, baseline_path, verdicts)
@@ -493,7 +493,7 @@ class Flow(unittest.TestCase):
 		self.assertEqual(end, ratchet.EXIT_STALE)
 		self.assertEqual(
 			set(json.loads(output.split("RATCHET_BASELINE_BEGIN\n")[1].split("RATCHET_BASELINE_END")[0])),
-			{metric.name for metric in ratchet.METRICS},
+			{metric.name for metric in ratchet.METRICS} | {ratchet.METHODS_KEY},
 		)
 
 	def test_an_unmeasured_phase_fails_the_end(self) -> None:
@@ -524,7 +524,9 @@ class Flow(unittest.TestCase):
 
 	def test_a_baseline_block_holds_every_metric_or_is_refused(self) -> None:
 		every = self.current(2, 5)
-		self.assertEqual(list(json.loads(ratchet.baseline_block(every))), [m.name for m in ratchet.METRICS])
+		block = json.loads(ratchet.baseline_block(every))
+		self.assertEqual(list(block), [*(m.name for m in ratchet.METRICS), ratchet.METHODS_KEY])
+		self.assertEqual(block[ratchet.METHODS_KEY], ratchet.METHODS)
 		broken_cases: list[dict[str, object]] = [
 			{name: value for name, value in every.items() if name != "test_count"},
 			{},
@@ -542,6 +544,178 @@ class Flow(unittest.TestCase):
 			)
 			self.assertEqual(ratchet.main(["nonsense"]), ratchet.EXIT_USAGE)
 		self.assertIn("RATCHET_TOOL_FAILED", output.getvalue())
+
+
+class Findings(unittest.TestCase):
+	"""A regressed metric lists its own findings under its RATCHET_REGRESSION line (inventory run 1364)."""
+
+	def test_pyright_listing_keeps_its_side_with_rule_and_first_message_line(self) -> None:
+		error = {
+			"file": "/r/app/a.py",
+			"severity": "error",
+			"rule": "reportUnknownMemberType",
+			"message": "Type of x is unknown\n  detail",
+			"range": {"start": {"line": 4}},
+		}
+		test_error = {"file": "/r/app/tests/test_a.py", "severity": "error"}
+		warning = {"file": "/r/app/a.py", "severity": "warning", "range": {"start": {"line": 1}}}
+		diagnostics = [error, test_error, warning, "not a diagnostic"]
+		tool = run(json.dumps({"generalDiagnostics": diagnostics}), 1)
+		expected = ["/r/app/a.py:5: reportUnknownMemberType Type of x is unknown"]
+		self.assertEqual(ratchet.pyright_listing(tool, tests=False), expected)
+		self.assertEqual(ratchet.pyright_listing(tool, tests=True), ["/r/app/tests/test_a.py:?:"])
+		empty = run('{"generalDiagnostics": {}}', 0)
+		self.assertEqual(ratchet.pyright_listing(empty, tests=False), [])
+
+	def test_tsc_biome_and_vulture_listings(self) -> None:
+		tsc = "app/a.js(3,5): error TS2339: Property 'x' does not exist.\nsummary line\n"
+		expected = ["app/a.js:3: TS2339 Property 'x' does not exist."]
+		self.assertEqual(ratchet.tsc_listing(run(tsc, 2)), expected)
+		biome = (
+			"::error title=lint/style/useConst,file=app/a.js,line=7,endLine=7,col=3::Use const\n"
+			"::warning file=b.js::unreadable\n"
+			"Checked 2 files\n"
+		)
+		expected = ["app/a.js:7: lint/style/useConst Use const", "::warning file=b.js::unreadable"]
+		self.assertEqual(ratchet.biome_listing(run(biome, 1)), expected)
+		untitled = "::error title=,file=a.js,line=2,col=1::x\n"
+		self.assertEqual(ratchet.biome_listing(run(untitled, 1)), ["a.js:2: biome x"])
+		vulture = "app/a.py:9: unused variable 'y' (100% confidence)\n\n"
+		expected = ["app/a.py:9: vulture unused variable 'y' (100% confidence)"]
+		self.assertEqual(ratchet.vulture_listing(run(vulture, 3)), expected)
+
+	def test_listings_in_fork_mode_keep_only_fork_lines_and_drop_unreadable_ones(self) -> None:
+		fork = ratchet.Fork("/r", {"app/a.js": frozenset({7})})
+		biome = (
+			"::error title=r,file=app/a.js,line=7,col=1::kept\n"
+			"::error title=r,file=app/a.js,line=8,col=1::upstream\n"
+			"::warning file=b.js::unreadable\n"
+		)
+		self.assertEqual(ratchet.biome_listing(run(biome, 1), fork), ["app/a.js:7: r kept"])
+
+	def test_type_coverage_listing_counts_lines_from_one(self) -> None:
+		details = [
+			{"filePath": "app/a.js", "line": 18, "character": 4, "text": "doc"},
+			{"filePath": "app/b.js", "text": "row"},
+			{"no": "file"},
+		]
+		output = json.dumps({"details": details, "correctCount": 1, "totalCount": 3})
+		expected = ["app/a.js:19: untyped doc", "app/b.js:?: untyped row"]
+		self.assertEqual(ratchet.type_coverage_listing(run(output, 0)), expected)
+
+	def test_a_regressed_metric_lists_its_findings_under_its_line_relative_to_the_root(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			directory = Path(folder)
+			measures(directory, python_errors=0, tests=1)
+			(directory / "biome.out").write_text(
+				"::error title=lint/style/useConst,file=/r/app/a.js,line=3,col=1::Use const\n"
+			)
+			(directory / "biome.rc").write_text("1\n")
+			baseline_path, verdicts = directory / "baseline.json", directory / "verdicts"
+			best = {m.name: 100.0 if m.direction == "increase" else 0 for m in ratchet.METRICS}
+			baseline_path.write_text(json.dumps({**best, "test_count": 1}))
+			with redirect_stdout(io.StringIO()) as output:
+				status = ratchet.main(["check", "fast", folder, str(baseline_path), str(verdicts), "/r"])
+			lines = output.getvalue().splitlines()
+		self.assertEqual(status, ratchet.EXIT_REGRESSION)
+		at = lines.index("RATCHET_REGRESSION js_lint 0 -> 1")
+		shown = ["RATCHET_FINDINGS js_lint: 1", "  app/a.js:3: lint/style/useConst Use const"]
+		self.assertEqual(lines[at + 1 : at + 3], shown)
+
+	def test_findings_past_the_cap_are_counted_and_a_metric_without_findings_lists_none(self) -> None:
+		shown, total = ratchet.FINDINGS_SHOWN, ratchet.FINDINGS_SHOWN + 2
+		with tempfile.TemporaryDirectory() as folder:
+			directory = Path(folder)
+			measures(directory, python_errors=total, tests=1)
+			listed = ratchet.regressed_findings(ratchet.METRICS[0], directory)
+			test_count = next(metric for metric in ratchet.METRICS if metric.name == "test_count")
+			self.assertEqual(ratchet.regressed_findings(test_count, directory, "/r"), [])
+		head = f"RATCHET_FINDINGS python_type_errors: the first {shown} of {total} (all are listed above)"
+		self.assertEqual(listed[0], head)
+		self.assertEqual(len(listed), shown + 1)
+		self.assertEqual(listed[1], "  /r/app/a.py:?:")
+
+
+class Methods(unittest.TestCase):
+	"""A metric measured a new way reseeds instead of regressing (webshop and insights, completeness 100.0 from the
+	verifytypes that never read the package, against 64.8 and 30.8)."""
+
+	def test_a_baseline_from_an_older_method_reseeds_that_metric_only(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			directory = Path(folder)
+			measures(directory, python_errors=0, tests=1)
+			(directory / "verifytypes.out").write_text(
+				json.dumps({"typeCompleteness": {"completenessScore": 0.648, **SYMBOLS}})
+			)
+			(directory / "verifytypes.rc").write_text("1\n")
+			best = {m.name: 100.0 if m.direction == "increase" else 0 for m in ratchet.METRICS}
+			baseline_path, verdicts = directory / "baseline.json", directory / "verdicts"
+			baseline_path.write_text(json.dumps({**best, "test_count": 1}))
+			with redirect_stdout(io.StringIO()) as output:
+				fast = ratchet.check("fast", directory, baseline_path, verdicts)
+				slow = ratchet.check("slow", directory, baseline_path, verdicts)
+				end = ratchet.final(verdicts, baseline_path)
+			printed = output.getvalue()
+		self.assertEqual((fast, slow, end), (0, 0, ratchet.EXIT_STALE), printed)
+		reseeded = "ratchet python_type_completeness: baseline 100.0 is from method 1; reseeded by method 2"
+		self.assertIn(reseeded, printed)
+		self.assertIn("RATCHET_STALE python_type_completeness:", printed)
+		block = json.loads(printed.split("RATCHET_BASELINE_BEGIN\n")[1].split("RATCHET_BASELINE_END")[0])
+		self.assertEqual(block["python_type_completeness"], 64.8)
+		self.assertEqual(block[ratchet.METHODS_KEY], {"python_type_completeness": 2})
+
+	def test_a_baseline_at_the_current_method_is_judged(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			directory = Path(folder)
+			measures(directory, python_errors=0, tests=1)
+			(directory / "verifytypes.out").write_text(
+				json.dumps({"typeCompleteness": {"completenessScore": 0.648, **SYMBOLS}})
+			)
+			(directory / "verifytypes.rc").write_text("1\n")
+			best = {m.name: 100.0 if m.direction == "increase" else 0 for m in ratchet.METRICS}
+			baseline_path, verdicts = directory / "baseline.json", directory / "verdicts"
+			baseline_path.write_text(json.dumps({**best, ratchet.METHODS_KEY: ratchet.METHODS}))
+			with redirect_stdout(io.StringIO()) as output:
+				fast = ratchet.check("fast", directory, baseline_path, verdicts)
+		self.assertEqual(fast, ratchet.EXIT_REGRESSION)
+		self.assertIn("RATCHET_REGRESSION python_type_completeness 100.0 -> 64.8", output.getvalue())
+
+	def test_the_methods_record_is_read_and_checked(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			path = Path(folder) / "b.json"
+			self.assertEqual(ratchet.load_methods(path), {})
+			path.write_text('{"test_count": 1}')
+			self.assertEqual(ratchet.load_methods(path), {})
+			path.write_text('{"test_count": 1, "methods": {"python_type_completeness": 2}}')
+			self.assertEqual(ratchet.load_methods(path), {"python_type_completeness": 2})
+			self.assertEqual(ratchet.load_baseline(path), {"test_count": 1})
+			broken_records = ("[]", '{"nope": 2}', '{"test_count": true}')
+			for broken in (f'{{"methods": {record}}}' for record in broken_records):
+				path.write_text(broken)
+				with self.subTest(broken=broken), self.assertRaises(ratchet.ToolFailed):
+					ratchet.load_baseline(path)
+
+	def test_completeness_listing_names_each_symbol_without_a_known_type(self) -> None:
+		at = {"start": {"line": 9}}
+		where = {"file": "/b/app/app/api.py", "message": "Return type is unknown", "range": at}
+		symbols = [
+			{"name": "app.api.fetch", "isExported": True, "isTypeKnown": False, "diagnostics": ["x", where]},
+			{"name": "app.api.Row", "isExported": True, "isTypeKnown": True, "isTypeAmbiguous": True},
+			{"name": "app.api.done", "isExported": True, "isTypeKnown": True},
+			{"name": "app.api._hidden", "isExported": False, "isTypeKnown": False},
+			"not a symbol",
+		]
+		tool = run(json.dumps({"typeCompleteness": {"symbols": symbols}}), 1)
+		expected = [
+			"/b/app/app/api.py:10: unknown app.api.fetch: Return type is unknown",
+			"app.api.Row:?: ambiguous app.api.Row",
+		]
+		self.assertEqual(ratchet.completeness_listing(tool), expected)
+		ours, theirs = ratchet.Fork("/r", {"app/api.py": None}), ratchet.Fork("/r", {"app/other.py": None})
+		self.assertEqual(ratchet.completeness_listing(tool, ours), expected)
+		self.assertEqual(ratchet.completeness_listing(tool, theirs), [])
+		empty = run(json.dumps({"typeCompleteness": {"symbols": {}}}), 0)
+		self.assertEqual(ratchet.completeness_listing(empty), [])
 
 
 if __name__ == "__main__":

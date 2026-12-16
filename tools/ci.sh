@@ -96,7 +96,7 @@ KNOWN_UPSTREAM_FAILURES=()
 # app itself before devtools holds its files. Lint fetches it over https and runs `sync_app check` on the checkout:
 # any file that differs from the reference outside this knob block fails the gate (REFERENCE_DRIFT, rc 2). The fix is
 # `python3 -m devtools.sync_app sync <checkout>` at that commit, never a hand edit.
-DEVTOOLS_REF=981cee737b87a78ddb1a988065a72b647745f830
+DEVTOOLS_REF=eba7b060c85127bc36dd71d8d00f6cd4f457da7b
 # --------------------------------------------------------------------------------------------------------------------
 BENCH_DIR=/home/frappe/frappe-bench
 DB_ROOT_PASSWORD=ci-root
@@ -424,7 +424,12 @@ if [ -n "$PURE_TESTS" ]; then
 	test_pip+=" pytest==$PYTEST_VERSION"
 	test_tools+="|pytest"
 fi
-frappe_limit 300 "pip test tools" "env/bin/pip install --quiet unittest-xml-reporting==3.2.0 '$COVERAGE_SPEC'$test_pip"
+# frappe's own test dev-dependencies, at frappe v16's pins (its pyproject's dev group): frappe.tests' freeze_time
+# imports freezegun, so without them an app's test discovery dies before any test runs (health, rc 4). The frappe-ci
+# -3 image lacks them; they come out of this line once Runners' -4 image carries them (FDM, 2026-12-16).
+FRAPPE_TEST_DEPS="'freezegun==1.5.5' 'hypothesis==6.77.0' 'responses==0.23.1' 'Faker==18.10.1'"
+test_tools+="|freezegun|hypothesis|responses|Faker"
+frappe_limit 300 "pip test tools" "env/bin/pip install --quiet unittest-xml-reporting==3.2.0 '$COVERAGE_SPEC' $FRAPPE_TEST_DEPS$test_pip"
 # pip runs quietly, so one line records what the test tools resolved to.
 echo "TEST_TOOLS: $(as_frappe "env/bin/pip freeze --all" | grep -iE "^($test_tools)==" | paste -sd' ' -)"
 printf '%s\n' frappe erpnext payments "${dep_names[@]}" "$APP" > "$BENCH_DIR/sites/apps.txt"
@@ -634,7 +639,9 @@ FINDINGS
 # version, so it is printed as it is rather than parsed; webshop run 23).
 { cat "$QUALITY/type-coverage.out" 2>/dev/null | sed "s#$ROOT/##g"; } || true
 fast_status=0
-$RATCHET check fast "$QUALITY" "$BASELINE" "$QUALITY/verdicts.jsonl" || fast_status=$?
+# A regressed metric's own findings follow its RATCHET_REGRESSION line, paths relative to the checkout, so the log's
+# last lines name what regressed (inventory run 1364: js_lint 30 -> 31 with no Biome line in view).
+$RATCHET check fast "$QUALITY" "$BASELINE" "$QUALITY/verdicts.jsonl" "$ROOT" || fast_status=$?
 case $fast_status in
 	0) ;;
 	3) echo "RATCHET_REGRESSION: the fast tier regressed"; exit 2 ;;
@@ -811,7 +818,7 @@ for patch in "${PATCHES[@]}"; do
 done
 cp "$JUNIT" "$QUALITY/junit-site.xml" 2>/dev/null || true
 [ -z "$PURE_TESTS" ] || cp "$PURE_JUNIT" "$QUALITY/junit-pure.xml" 2>/dev/null || true
-$RATCHET check slow "$QUALITY" "$BASELINE" "$QUALITY/verdicts.jsonl" || { echo "RATCHET_REGRESSION: the slow tier regressed"; [ "$rc" = 0 ] && rc=8; }
+$RATCHET check slow "$QUALITY" "$BASELINE" "$QUALITY/verdicts.jsonl" "$ROOT" || { echo "RATCHET_REGRESSION: the slow tier regressed"; [ "$rc" = 0 ] && rc=8; }
 step coverage
 coverage_cmd="../env/bin/python -m coverage report --rcfile=.coveragerc"
 if [ -n "$PURE_TESTS" ]; then

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Partial stub, drafted from frappe/__init__.py (frappe v16.62.2, MIT) by its AST, then edited by hand.
 # Hand-typed here: the request-local globals (db, session, flags, form_dict, request, local, cache), whitelist,
-# has_permission, get_hooks, get_all and get_list. Everything frappe/__init__.py re-exports comes from its own
+# has_permission, get_hooks, get_all and get_list (their dict rows are _dict[str, Any], so a row's fields read as
+# attributes). Everything frappe/__init__.py re-exports comes from its own
 # module, which is either stubbed beside this file (model/document, model/meta, utils/messages, ...) or read from
 # frappe's source.
 # (In a stub, `from m import x` without `as x` is private, so these add nothing to frappe's namespace.)
@@ -122,7 +123,9 @@ def whitelist(
 def is_whitelisted(method: Incomplete) -> Incomplete: ...
 def read_only() -> Incomplete: ...
 def write_only() -> Incomplete: ...
-def only_for(roles: list[str] | tuple[str] | str, message: Incomplete = ...) -> Incomplete: ...
+# __init__.py:554. Raises frappe.PermissionError unless the session user has one of the roles (any number of them:
+# frappe's own `tuple[str]` annotation means a one-role tuple); a truthy message throws with the role list instead.
+def only_for(roles: list[str] | tuple[str, ...] | str, message: bool = ...) -> None: ...
 def get_domain_data(module: Incomplete) -> Incomplete: ...
 def only_has_select_perm(doctype: Incomplete, user: Incomplete = ..., ignore_permissions: Incomplete = ...) -> Incomplete: ...
 # __init__.py:606. throw=True raises frappe.PermissionError instead of returning False.
@@ -330,7 +333,7 @@ def get_all(
 	ignore_ddl: bool = ...,
 	parent_doctype: str | None = ...,
 	ignore_user_permissions: bool = ...,
-) -> list[Row]: ...
+) -> list[_dict[str, Any]]: ...
 @overload
 def get_all(
 	doctype: str,
@@ -510,7 +513,7 @@ def get_list(
 	ignore_ddl: bool = ...,
 	parent_doctype: str | None = ...,
 	ignore_user_permissions: bool = ...,
-) -> list[Row]: ...
+) -> list[_dict[str, Any]]: ...
 @overload
 def get_list(
 	doctype: str,

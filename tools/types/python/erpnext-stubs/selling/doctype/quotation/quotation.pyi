@@ -11,6 +11,15 @@ from collections.abc import Generator as _Generator
 from contextlib import contextmanager
 
 from _typeshed import Incomplete
+# The child-table controllers its DF.Table fields name (the source imports them under TYPE_CHECKING).
+from erpnext.accounts.doctype.item_wise_tax_detail.item_wise_tax_detail import ItemWiseTaxDetail
+from erpnext.accounts.doctype.payment_schedule.payment_schedule import PaymentSchedule
+from erpnext.accounts.doctype.pricing_rule_detail.pricing_rule_detail import PricingRuleDetail
+from erpnext.accounts.doctype.sales_taxes_and_charges.sales_taxes_and_charges import SalesTaxesandCharges
+from erpnext.crm.doctype.competitor_detail.competitor_detail import CompetitorDetail
+from erpnext.selling.doctype.quotation_item.quotation_item import QuotationItem
+from erpnext.setup.doctype.quotation_lost_reason_detail.quotation_lost_reason_detail import QuotationLostReasonDetail
+from erpnext.stock.doctype.packed_item.packed_item import PackedItem
 import json
 import frappe
 from frappe import _
