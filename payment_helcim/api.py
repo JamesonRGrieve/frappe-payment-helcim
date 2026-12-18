@@ -5,7 +5,7 @@ manager-only refund. Settling follows frappe/payments (MIT; see NOTICE): run the
 guests (e.g. a customer paying an emailed invoice link), so an unpaid request is recorded here."""
 
 import json
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import frappe
 from frappe import _
@@ -26,19 +26,19 @@ def payable_request(name: str) -> tuple[PaymentRequest, HelcimSettings]:
 	"""The submitted, unpaid Payment Request ``name`` and its Helcim Settings, or a 404/validation error."""
 	if not frappe.db.exists("Payment Request", name):
 		raise frappe.DoesNotExistError
-	request = frappe.get_doc("Payment Request", name)
+	request: PaymentRequest = cast(Any, frappe.get_doc("Payment Request", name))
 	gateway = request.payment_gateway or ""
 	if request.docstatus != 1 or not gateway.startswith(GATEWAY_PREFIX):
 		frappe.throw(_("This payment request cannot be paid with Helcim."))
 	if request.status not in PAYABLE_STATUSES:
 		frappe.throw(_("This payment request is already {0}.").format(_(request.status)))
-	controller = frappe.db.get_value("Payment Gateway", gateway, "gateway_controller")
+	controller = str(frappe.db.get_value("Payment Gateway", gateway, "gateway_controller"))
 	return request, cast("HelcimSettings", frappe.get_doc("Helcim Settings", controller))
 
 
 def settle(request: PaymentRequest) -> str | None:
 	"""Mark ``request`` paid after an approved Helcim transaction; returns where to send the payer."""
-	redirect_to = request.run_method("on_payment_authorized", "Completed")
+	redirect_to = cast("str | None", request.run_method("on_payment_authorized", "Completed"))
 	request.reload()
 	if request.status != "Paid":
 		user = frappe.session.user
@@ -91,23 +91,27 @@ def webhook(gateway: str) -> dict[str, bool]:
 		frappe.get_request_header("webhook-signature"),
 	):
 		raise frappe.PermissionError
-	event = json.loads(raw)
+	event = cast("dict[str, Any]", json.loads(raw))
 	frappe.db.set_value(
 		"Helcim Settings",
-		settings.name,
+		str(settings.name),
 		{"last_webhook_received": now_datetime(), "last_webhook_type": str(event.get("type") or "")},
 		update_modified=False,
 	)
 	if event.get("type") != "cardTransaction" or not event.get("id"):
 		return {"ok": True}
 	transaction_id = str(event["id"])
-	for log in frappe.get_all(
-		"Integration Request",
-		filters={"integration_request_service": SERVICE_NAME, "status": "Completed"},
-		fields=["reference_docname", "output"],
-		order_by="creation desc",
-		limit=200,
-	):
+	logs = cast(
+		"list[dict[str, Any]]",
+		frappe.get_all(
+			"Integration Request",
+			filters={"integration_request_service": SERVICE_NAME, "status": "Completed"},
+			fields=["reference_docname", "output"],
+			order_by="creation desc",
+			limit=200,
+		),
+	)
+	for log in logs:
 		if str(json.loads(log.output or "{}").get("transaction_id")) == transaction_id:
 			if frappe.db.get_value("Payment Request", log.reference_docname, "status") in PAYABLE_STATUSES:
 				settle(frappe.get_doc("Payment Request", log.reference_docname))

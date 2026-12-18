@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 NULL_TYPE = "null"
 OPENAPI_REF_PREFIX = "#/components/schemas/"
@@ -46,8 +46,10 @@ class OpenApiValidator:
 			return [f"{path} should be {' or '.join(types)}, got {type(value).__name__}"]
 		errors: list[str] = []
 		enum = schema.get("enum")
-		if isinstance(enum, list) and not any(same(value, allowed) for allowed in enum):
-			errors.append(f"{path} is not one of {', '.join(json.dumps(item) for item in enum)}")
+		if isinstance(enum, list):
+			enum_items = cast("list[Any]", enum)
+			if not any(same(value, allowed) for allowed in enum_items):
+				errors.append(f"{path} is not one of {', '.join(json.dumps(item) for item in enum_items)}")
 		if isinstance(value, str):
 			min_length, max_length = schema.get("minLength"), schema.get("maxLength")
 			if isinstance(min_length, int) and len(value) < min_length:
@@ -61,20 +63,24 @@ class OpenApiValidator:
 		if number and isinstance(maximum, int | float) and value > maximum:
 			errors.append(f"{path} is above {maximum}")
 		if isinstance(value, list) and isinstance(schema.get("items"), dict):
-			for index, item in enumerate(value):
+			for index, item in enumerate(cast("list[Any]", value)):
 				errors += self.validate(item, schema["items"], f"{path}[{index}]")
 		if ("properties" in schema or "additionalProperties" in schema) and (
 			isinstance(value, dict) or value == []
 		):
 			# PHP-backed APIs send an empty object as [].
-			errors += self._object(value if isinstance(value, dict) else {}, schema, path)
+			errors += self._object(
+				cast("dict[str, Any]", value) if isinstance(value, dict) else {}, schema, path
+			)
 		return errors
 
 	def _object(self, value: dict[str, Any], schema: Schema, path: str) -> list[str]:
 		properties: dict[str, Schema] = schema.get("properties") or {}
 		listed = schema.get("required")
 		required: list[str] = (
-			[name for name in listed if isinstance(name, str)] if isinstance(listed, list) else []
+			[name for name in cast("list[Any]", listed) if isinstance(name, str)]
+			if isinstance(listed, list)
+			else []
 		)
 		errors: list[str] = []
 		for name, property_schema in properties.items():
@@ -89,7 +95,7 @@ class OpenApiValidator:
 			if name in properties:
 				continue
 			if isinstance(extra, dict):
-				errors += self.validate(item, extra, f"{path}.{name}")
+				errors += self.validate(item, cast("Schema", extra), f"{path}.{name}")
 			elif extra is not True:
 				errors.append(f"{path}.{name} is not in the spec")
 		return errors
@@ -105,8 +111,8 @@ class OpenApiValidator:
 				if name not in self._schemas:
 					raise LookupError(f"Unknown schema {ref}")
 				schema = self._schemas[name]
-			elif isinstance(one, list) and len(one) == 1:
-				schema = one[0]
+			elif isinstance(one, list) and len(cast("list[Any]", one)) == 1:
+				schema = cast("Schema", cast("list[Any]", one)[0])
 			elif isinstance(schema.get("allOf"), list):
 				schema = self._merge(schema)
 			else:
@@ -141,9 +147,9 @@ class OpenApiValidator:
 	@staticmethod
 	def _members(schema: Schema) -> list[Schema] | None:
 		members = schema.get("oneOf") if isinstance(schema.get("oneOf"), list) else schema.get("anyOf")
-		if not isinstance(members, list) or len(members) < MIN_UNION_MEMBERS:
+		if not isinstance(members, list) or len(cast("list[Any]", members)) < MIN_UNION_MEMBERS:
 			return None
-		return members
+		return cast("list[Schema]", members)
 
 	def _is_nullable(self, schema: Schema) -> bool:
 		if declares_null(schema):
@@ -155,7 +161,9 @@ def types_of(schema: Schema) -> list[str]:
 	kind = schema.get("type")
 	if isinstance(kind, str):
 		return [kind]
-	return [item for item in kind if isinstance(item, str)] if isinstance(kind, list) else []
+	return (
+		[item for item in cast("list[Any]", kind) if isinstance(item, str)] if isinstance(kind, list) else []
+	)
 
 
 def declares_null(schema: Schema) -> bool:
@@ -223,7 +231,7 @@ class ApiSpec:
 			pattern = "^" + TEMPLATE_PARAMETER.sub("[^/]+", re.escape(template)) + "$"
 			if re.match(pattern, relative) and isinstance(operations, dict) and method in operations:
 				operation = operations[method]
-				return operation if isinstance(operation, dict) else None
+				return cast("dict[str, Any]", operation) if isinstance(operation, dict) else None
 		return None
 
 	def response_schema(self, method: str, path: str, status: int = 200) -> Schema | None:
@@ -243,9 +251,11 @@ class ApiSpec:
 		"""{name: schema} of the operation's query parameters."""
 		operation = self.operation(method, path) or {}
 		return {
-			p["name"]: p.get("schema") or {}
+			str(cast("dict[str, Any]", p)["name"]): cast(
+				"Schema", cast("dict[str, Any]", p).get("schema") or {}
+			)
 			for p in operation.get("parameters") or []
-			if isinstance(p, dict) and p.get("in") == "query"
+			if isinstance(p, dict) and cast("dict[str, Any]", p).get("in") == "query"
 		}
 
 	def _relative(self, path: str) -> str | None:
@@ -259,5 +269,5 @@ def at(value: Any, keys: tuple[str, ...]) -> Schema | None:
 	for key in keys:
 		if not isinstance(value, dict) or key not in value:
 			return None
-		value = value[key]
-	return value if isinstance(value, dict) else None
+		value = cast("dict[str, Any]", value)[key]
+	return cast("Schema", value) if isinstance(value, dict) else None

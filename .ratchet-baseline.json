@@ -1,5 +1,5 @@
 {
-	"python_type_errors": 95,
+	"python_type_errors": 67,
 	"python_test_type_errors": 76,
 	"python_type_completeness": 88.755,
 	"python_dead_code": 0,
