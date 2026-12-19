@@ -8,9 +8,12 @@ _KT = TypeVar("_KT")
 _VT = TypeVar("_VT")
 
 class _dict(dict[_KT, _VT]):
-	__getattr__ = dict.get
-	__setattr__ = dict.__setitem__
-	__delattr__ = dict.__delitem__
+	# frappedict.py assigns dict.get, dict.__setitem__ and dict.__delitem__; written out here so a field read as an
+	# attribute is the value type (an unbound dict.get left it partially unknown; FDM, 2026-12-16). A missing key
+	# reads as None.
+	def __getattr__(self, name: str) -> _VT | None: ...
+	def __setattr__(self, name: str, value: _VT) -> None: ...
+	def __delattr__(self, name: str) -> None: ...
 	__setstate__ = dict.update
 	@override
 	def __getstate__(self) -> Self: ...

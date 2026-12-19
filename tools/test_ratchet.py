@@ -179,6 +179,16 @@ class Scans(unittest.TestCase):
 		for path in (ratchet.SELF, ratchet.SELF_TESTS, "README.md", "app/fixtures/x.json"):
 			self.assertEqual(sum(ratchet.scan_text(path, "# type: ignore TODO !important #fff").values()), 0)
 
+	def test_explicit_any_counts_code_not_imports_comments_or_strings(self) -> None:
+		text = (
+			'"""Any claim."""\nfrom typing import (\n\tAny,\n)\nimport typing\n\n# Any window\n'
+			'def read(row: Any) -> "list[int]":\n\tcast: dict[str, Any] = row\n\treturn cast["Any"]\n\n'
+			"y: typing.Any = 1\n"
+		)
+		self.assertEqual(ratchet.explicit_any_lines("app/claim.py", text), [8, 9, 12])
+		with self.assertRaises(ratchet.ToolFailed):
+			ratchet.explicit_any_lines("app/claim.py", "x = (\n")
+
 	def test_doctype_test_gaps(self) -> None:
 		paths = [
 			"app/app/doctype/home/home.py",
@@ -318,7 +328,7 @@ class ForkMode(unittest.TestCase):
 			git("commit", "-q", "-m", "upstream")
 			base = git("rev-parse", "HEAD")
 			(root / "up.py").write_text("a = 1  # noqa\nb = 3  # noqa\n")
-			(root / "ours.py").write_text("c = 1  # TODO later\n")
+			(root / "ours.py").write_text("c: Any = 1  # TODO later\n")
 			git("add", "up.py", "ours.py")
 			git("commit", "-q", "-m", "fork")
 			lines, scanned = root / "lines.json", root / "scan.json"
@@ -330,6 +340,7 @@ class ForkMode(unittest.TestCase):
 			self.assertEqual(ratchet.read_fork(lines).lines, {"ours.py": None, "up.py": frozenset({2})})
 			counts = json.loads(scanned.read_text())
 			self.assertEqual((counts["suppressions"], counts["todo_unlinked"]), (1, 1))
+			self.assertEqual(counts["python_explicit_any"], 1)
 			# Measured whole, vendored third-party code is still skipped.
 			(root / "app/public/js/vendor").mkdir(parents=True)
 			(root / "app/public/js/vendor/lib.js").write_text("/* eslint-disable */ // TODO upstream\n")
@@ -437,6 +448,7 @@ def measures(directory: Path, *, python_errors: int, tests: int) -> None:
 			dict.fromkeys(
 				(
 					"suppressions",
+					"python_explicit_any",
 					"todo_unlinked",
 					"dry_todo",
 					"doctype_test_gaps",
@@ -716,6 +728,46 @@ class Methods(unittest.TestCase):
 		self.assertEqual(ratchet.completeness_listing(tool, theirs), [])
 		empty = run(json.dumps({"typeCompleteness": {"symbols": {}}}), 0)
 		self.assertEqual(ratchet.completeness_listing(empty), [])
+
+
+class DefinedTests(unittest.TestCase):
+	"""The tests a module defines: upstream health's module-level
+	test_appointment_reschedule(self, appointment) is a helper, never a TEST_NOT_RUN (FDM, 2026-12-16)."""
+
+	MODULE = (
+		"import unittest\n\n"
+		"def test_appointment_reschedule(self, appointment):\n\tpass\n\n"
+		"def test_top_level():\n\tdef test_nested():\n\t\tpass\n\n"
+		"async def test_star(*args):\n\tpass\n\n"
+		"class TestVisit(unittest.TestCase):\n"
+		"\tdef test_books(self):\n\t\tpass\n\n"
+		"\tasync def test_waits(self):\n\t\tpass\n\n"
+		"\tdef helper(self):\n\t\tpass\n\n"
+		"class TestOther:\n\tdef test_books(self):\n\t\tpass\n"
+	)
+
+	def test_methods_of_classes_and_argument_free_top_level_functions_count(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			path = Path(folder) / "test_visit.py"
+			path.write_text(self.MODULE)
+			listed = ratchet.defined_tests(path)
+		expected = ["test_visit test_books", "test_visit test_top_level", "test_visit test_waits"]
+		self.assertEqual(listed, expected)
+
+	def test_main_lists_every_file_and_refuses_one_that_does_not_parse(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			first, second = Path(folder) / "test_a.py", Path(folder) / "test_b.py"
+			first.write_text("def test_one():\n\tpass\n")
+			second.write_text("class T:\n\tdef test_two(self):\n\t\tpass\n")
+			with redirect_stdout(io.StringIO()) as output:
+				self.assertEqual(ratchet.main(["tests", str(second), str(first)]), 0)
+			self.assertEqual(output.getvalue(), "test_a test_one\ntest_b test_two\n")
+			second.write_text("def test_(:\n")
+			with redirect_stdout(io.StringIO()) as output:
+				self.assertEqual(ratchet.main(["tests", str(second)]), ratchet.EXIT_TOOL)
+			self.assertIn("RATCHET_TOOL_FAILED tests:", output.getvalue())
+			with redirect_stdout(io.StringIO()):
+				self.assertEqual(ratchet.main(["tests"]), ratchet.EXIT_USAGE)
 
 
 if __name__ == "__main__":

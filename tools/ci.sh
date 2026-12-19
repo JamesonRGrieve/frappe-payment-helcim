@@ -96,7 +96,7 @@ KNOWN_UPSTREAM_FAILURES=()
 # app itself before devtools holds its files. Lint fetches it over https and runs `sync_app check` on the checkout:
 # any file that differs from the reference outside this knob block fails the gate (REFERENCE_DRIFT, rc 2). The fix is
 # `python3 -m devtools.sync_app sync <checkout>` at that commit, never a hand edit.
-DEVTOOLS_REF=eba7b060c85127bc36dd71d8d00f6cd4f457da7b
+DEVTOOLS_REF=db71daa87d3e8c77afd6867bd6e41a108ec6b498
 # --------------------------------------------------------------------------------------------------------------------
 BENCH_DIR=/home/frappe/frappe-bench
 DB_ROOT_PASSWORD=ci-root
@@ -424,12 +424,7 @@ if [ -n "$PURE_TESTS" ]; then
 	test_pip+=" pytest==$PYTEST_VERSION"
 	test_tools+="|pytest"
 fi
-# frappe's own test dev-dependencies, at frappe v16's pins (its pyproject's dev group): frappe.tests' freeze_time
-# imports freezegun, so without them an app's test discovery dies before any test runs (health, rc 4). The frappe-ci
-# -3 image lacks them; they come out of this line once Runners' -4 image carries them (FDM, 2026-12-16).
-FRAPPE_TEST_DEPS="'freezegun==1.5.5' 'hypothesis==6.77.0' 'responses==0.23.1' 'Faker==18.10.1'"
-test_tools+="|freezegun|hypothesis|responses|Faker"
-frappe_limit 300 "pip test tools" "env/bin/pip install --quiet unittest-xml-reporting==3.2.0 '$COVERAGE_SPEC' $FRAPPE_TEST_DEPS$test_pip"
+frappe_limit 300 "pip test tools" "env/bin/pip install --quiet unittest-xml-reporting==3.2.0 '$COVERAGE_SPEC'$test_pip"
 # pip runs quietly, so one line records what the test tools resolved to.
 echo "TEST_TOOLS: $(as_frappe "env/bin/pip freeze --all" | grep -iE "^($test_tools)==" | paste -sd' ' -)"
 printf '%s\n' frappe erpnext payments "${dep_names[@]}" "$APP" > "$BENCH_DIR/sites/apps.txt"
@@ -796,8 +791,11 @@ wait "$site_serve" || true
 # matches when its classname has the module as a dotted segment (unittest's <module>.<Class>, pytest's dotted path)
 # and its name is the test's; pytest names a parametrized case test_x[…], and unittest a failing subTest
 # "test_x (key='value')" with no plain test_x entry (insights run 9).
+# ratchet.py reads each file's AST: a class's test_* methods, and the top-level test_* functions with no
+# arguments (a grep for `def test_` also took module-level helpers, such as upstream health's
+# test_appointment_reschedule(self, appointment)).
 mapfile -t DEFINED_TESTS < <(cd "$ROOT" && tracked "${test_dirs[@]}" | grep -z '/test_[^/]*\.py$' |
-	xargs -0 grep -HoP '^\s*def \Ktest_\w+' | sed -E 's#^(.*/)?([^/]+)\.py:#\2 #' | sort -u)
+	xargs -0 -r $RATCHET tests)
 for entry in "${DEFINED_TESTS[@]}"; do
 	read -r module test <<<"$entry"
 	grep -Eqs "classname=\"([^\"]*\.)?$module(\.[^\"]*)?\" name=\"$test(\"|\[| \()" "$JUNIT" "$PURE_JUNIT" ||

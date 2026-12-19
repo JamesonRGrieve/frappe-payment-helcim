@@ -18,6 +18,7 @@ once, in the tier that measured it. A metric at its best value (0, or 100%) is l
     ratchet.py files <fork lines> <suffix> <all|added>                  the fork's files with that suffix, one a line
     ratchet.py forkcoverage <coverage json> <cwd> <app dir> <fork lines> fail on a fork line coverage missed
     ratchet.py failures <junit file>                                    the failing tests, <classname>.<name> a line
+    ratchet.py tests <test file>...                                     each file's tests, `<module> <name>` a line
 
 The measure dir holds each tool's raw output, under the names in METRICS; this script parses it, so the parsing is
 unit-tested (tools/test_ratchet.py) and every tool's own exit status is checked against what it reported.
@@ -31,11 +32,14 @@ the scans read only those lines and only the doctypes the fork added. Upstream's
 
 from __future__ import annotations
 
+import ast
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tokenize
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -528,6 +532,32 @@ def junit_testcases(text: str) -> int:
 	return sum(1 for _ in root.iter("testcase"))
 
 
+def defined_tests(path: Path) -> list[str]:
+	"""The tests a test module defines, as `<module> <name>`: every test_* method of a class in it, and every
+	top-level test_* function that takes no arguments.
+
+	A top-level test_* with parameters is a helper the module's tests call, not a test a runner collects
+	there: upstream health's `def test_appointment_reschedule(self, appointment)` counted as TEST_NOT_RUN
+	under the old `^\\s*def test_` grep (FDM, 2026-12-16). Functions nested in a function are never tests.
+	So a pytest test taking fixtures at the top level is not checked against the report; one in a class is.
+	"""
+	try:
+		tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+	except SyntaxError as error:
+		raise ToolFailed(f"tests: {path} does not parse: {error.msg}") from error
+	names: list[str] = []
+	for node in tree.body:
+		if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test_"):
+			arguments = node.args
+			taken = arguments.posonlyargs or arguments.args or arguments.kwonlyargs
+			if not taken and arguments.vararg is None and arguments.kwarg is None:
+				names.append(node.name)
+		elif isinstance(node, ast.ClassDef):
+			methods = [item for item in node.body if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef)]
+			names += [method.name for method in methods if method.name.startswith("test_")]
+	return [f"{path.stem} {name}" for name in sorted(set(names))]
+
+
 def junit_failures(text: str) -> list[str]:
 	"""The failed or errored testcases of one report file (every document in it), as <classname>.<name>."""
 	try:
@@ -649,6 +679,13 @@ METRICS: tuple[Metric, ...] = (
 		"fast",
 		_scan("suppressions"),
 		"type: ignore, pyright: ignore, noqa, @ts-ignore/-expect-error/-nocheck, biome-ignore, eslint-disable",
+	),
+	Metric(
+		"python_explicit_any",
+		"decrease",
+		"fast",
+		_scan("python_explicit_any"),
+		"uses of typing's Any in Python code (an error silenced with Any is moved, not fixed); imports don't count",
 	),
 	Metric(
 		"todo_unlinked",
@@ -864,6 +901,24 @@ def scan_text(path: str, text: str) -> dict[str, int]:
 	return counts
 
 
+def explicit_any_lines(path: str, text: str) -> list[int]:
+	"""The line of each use of the name Any in a Python file. Read from its tokens, so the word in a comment, a
+	docstring or any other string doesn't count, and neither does the import that brings the name in."""
+	lines: list[int] = []
+	first = ""
+	try:
+		for token in tokenize.generate_tokens(io.StringIO(text).readline):
+			if token.type in {tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT}:
+				first = ""
+			elif token.type == tokenize.NAME:
+				first = first or token.string
+				if token.string == "Any" and first not in {"from", "import"}:
+					lines.append(token.start[0])
+	except (tokenize.TokenError, SyntaxError) as error:
+		raise ToolFailed(f"scan: {path} does not tokenize: {error}") from error
+	return lines
+
+
 def doctype_test_gaps(paths: Iterable[str], controllers: Iterable[str] | None = None) -> int:
 	"""Doctype folders (doctype/<name>/<name>.py) with no doctype/<name>/test_<name>.py. With `controllers` (a fork's
 	added files), only those doctypes count; their tests are looked for among all of `paths`."""
@@ -903,16 +958,21 @@ def scan(root: Path, out: Path, fork: Fork | None = None) -> int:
 	).stdout
 	paths = [path for path in listing.split("\0") if path and not unscanned(path)]
 	totals = {"suppressions": 0, "todo_unlinked": 0, "dry_todo": 0, "css_important": 0, "css_raw_colours": 0}
+	explicit_any = 0
 	for path in paths:
 		file = root / path
 		if file.is_file():
 			text = file.read_text(encoding="utf-8", errors="replace")
+			if file.suffix == ".py" and (fork is None or path in fork.lines):
+				uses = explicit_any_lines(path, text)
+				explicit_any += sum(1 for line in uses if fork is None or fork.owns(path, line))
 			if fork is not None:
 				text = owned_text(path, text, fork)
 			for key, value in scan_text(path, text).items():
 				totals[key] += value
 	gaps = doctype_test_gaps(paths, None if fork is None else fork.added())
-	out.write_text(json.dumps({**totals, "doctype_test_gaps": gaps, "files": len(paths)}) + "\n")
+	counts = {**totals, "python_explicit_any": explicit_any, "doctype_test_gaps": gaps, "files": len(paths)}
+	out.write_text(json.dumps(counts) + "\n")
 	return 0
 
 
@@ -939,6 +999,10 @@ def main(argv: list[str]) -> int:
 				return 0
 			case ["forkcoverage", report, cwd, app_dir, lines]:
 				return fork_coverage(Path(report), Path(cwd), Path(app_dir), read_fork(Path(lines)))
+			case ["tests", *files] if files:
+				for test in sorted({test for file in files for test in defined_tests(Path(file))}):
+					print(test)
+				return 0
 			case ["failures", report]:
 				for test in junit_failures(Path(report).read_text(encoding="utf-8", errors="replace")):
 					print(test)
