@@ -1,5 +1,5 @@
 {
-	"python_type_errors": 95,
+	"python_type_errors": 63,
 	"python_test_type_errors": 76,
 	"python_type_completeness": 88.755,
 	"python_dead_code": 0,
@@ -7,6 +7,7 @@
 	"js_type_coverage": 100.0,
 	"js_lint": 0,
 	"suppressions": 0,
+	"python_explicit_any": 30,
 	"todo_unlinked": 0,
 	"dry_todo": 0,
 	"doctype_test_gaps": 0,
