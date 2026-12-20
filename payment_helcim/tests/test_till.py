@@ -93,7 +93,14 @@ class TestTill(ERPNextTestSuite):
 			frappe.db.get_value("Account", {"company": COMPANY, "account_type": "Bank", "is_group": 0}),
 		)
 		if not frappe.db.exists("Mode of Payment", MODE):
-			frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": MODE, "type": "Bank"}).insert()
+			frappe.get_doc(
+				{
+					"doctype": "Mode of Payment",
+					"mode_of_payment": MODE,
+					"type": "Bank",
+					"accounts": [{"company": COMPANY, "default_account": self.bank}],
+				}
+			).insert()
 		if not frappe.db.exists("Item", ITEM):
 			group = frappe.db.get_value("Item Group", {"is_group": 0})
 			frappe.get_doc(

@@ -292,6 +292,12 @@ class TestCheckout(ERPNextTestSuite):
 			self.assertEqual(self.webhook({"type": "cardTransaction", "id": "28888888"}), {"ok": True})
 		logged.assert_not_called()
 
+	def test_the_webhook_knows_what_the_terminal_declined(self) -> None:
+		declined = mock.patch.object(helcim_client, "card_transaction", return_value={"status": "DECLINED"})
+		with declined, mock.patch.object(frappe, "log_error") as logged:
+			self.assertEqual(self.webhook({"type": "cardTransaction", "id": "27777777"}), {"ok": True})
+		logged.assert_not_called()
+
 	def test_the_webhook_logs_a_transaction_no_checkout_confirmed(self) -> None:
 		# An id no other test records: confirm_payment commits, so other tests' attempts outlive their rollback.
 		self.completed_attempt("20163000")
