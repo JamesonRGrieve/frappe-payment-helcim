@@ -9,7 +9,6 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import Any, ClassVar
 
-from _typeshed import Incomplete
 
 from frappe.deprecation_dumpster import (
 	tests_change_settings as change_settings,
@@ -52,7 +51,6 @@ __all__ = [
 logger: logging.Logger
 
 def wait_for_job(job_id: str, wait_timeout: float = ...) -> None: ...
-def whitelist_for_tests[F: Callable[..., Any]](**whitelist_kwargs: Incomplete) -> Callable[[F], F]: ...
 def check_orpahned_doctypes() -> None: ...
 def toggle_test_mode(enable: bool) -> None: ...
 

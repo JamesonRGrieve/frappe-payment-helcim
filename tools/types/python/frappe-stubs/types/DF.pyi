@@ -23,6 +23,7 @@ Float = float
 Geolocation = Text
 HTMLEditor = Text
 Icon = Data
+Image = Data
 Int = int
 JSON = Text
 Link = Data

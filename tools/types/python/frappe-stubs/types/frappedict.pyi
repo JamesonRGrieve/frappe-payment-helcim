@@ -1,13 +1,29 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Stub of frappe/types/frappedict.py (frappe v16.62.2, MIT), as typed there. frappe._dict is Frappe's public API
+# Stub of frappe/types/frappedict.py (frappe v16.62.2, MIT), as typed there, plus __init__ (see below). frappe._dict is Frappe's public API
 # despite its underscore: a dict whose keys read and write as attributes.
 from collections.abc import Iterable, Mapping
+from _typeshed import SupportsKeysAndGetItem
 from typing import Self, TypeVar, overload, override
 
 _KT = TypeVar("_KT")
 _VT = TypeVar("_VT")
 
 class _dict(dict[_KT, _VT]):
+	# frappedict.py defines no __init__: _dict(...) is dict.__init__ (typeshed builtins.pyi, dict). Re-stated here so
+	# the key type is solved to str when built from keywords: through dict's own overloads a subclass with its own
+	# type variables was left `_dict[Unknown, V]`.
+	@overload
+	def __init__(self, /) -> None: ...
+	@overload
+	def __init__(self: _dict[str, _VT], /, **kwargs: _VT) -> None: ...
+	@overload
+	def __init__(self, map: SupportsKeysAndGetItem[_KT, _VT], /) -> None: ...
+	@overload
+	def __init__(self: _dict[str, _VT], map: SupportsKeysAndGetItem[str, _VT], /, **kwargs: _VT) -> None: ...
+	@overload
+	def __init__(self, iterable: Iterable[tuple[_KT, _VT]], /) -> None: ...
+	@overload
+	def __init__(self: _dict[str, _VT], iterable: Iterable[tuple[str, _VT]], /, **kwargs: _VT) -> None: ...
 	# frappedict.py assigns dict.get, dict.__setitem__ and dict.__delitem__; written out here so a field read as an
 	# attribute is the value type (an unbound dict.get left it partially unknown; FDM, 2026-12-16). A missing key
 	# reads as None.

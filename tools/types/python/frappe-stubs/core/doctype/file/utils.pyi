@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of frappe/core/doctype/file/utils.py (frappe v16.62.2, MIT): only the names the in-house apps use, with the source's own annotations.
+def get_safe_file_name(file_name: str) -> str: ...

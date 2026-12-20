@@ -482,7 +482,7 @@ def vulture_listing(run: ToolRun, fork: Fork | None = None) -> list[str]:
 
 def completeness_listing(run: ToolRun, fork: Fork | None = None) -> list[str]:
 	"""verifytypes: each public symbol without a fully known type (compliance lost 0.04 points and could not see which
-	symbol to type; FDM, 2026-12-16), at its first diagnostic's place, with that diagnostic's first line."""
+	symbol to type; FDM, 2026-12-16), at the place of the first diagnostic that explains it, with that one's first line."""
 	report = _json("verifytypes", run.output).get("typeCompleteness")
 	symbols = report.get("symbols") if is_object(report) else None
 	added = fork_files(fork, ".py", "added") if fork is not None else []
@@ -496,11 +496,13 @@ def completeness_listing(run: ToolRun, fork: Fork | None = None) -> list[str]:
 		if (known and not ambiguous) or not name.startswith(modules):
 			continue
 		diagnostics = symbol.get("diagnostics")
-		first: dict[str, object] = {}
-		for item in diagnostics if is_array(diagnostics) else []:
-			if is_object(item):
-				first = item
-				break
+		notes = [item for item in (diagnostics if is_array(diagnostics) else []) if is_object(item)]
+		# A missing docstring leaves no type unknown, yet basedpyright often lists it first.
+		reasons = [
+			item for item in notes if not str(item.get("message", "")).startswith("No docstring found")
+		]
+		nothing: dict[str, object] = {}
+		first = next(iter(reasons or notes), nothing)
 		path, line = str(first.get("file", name)), diagnostic_line(first)
 		message = str(first.get("message", ""))
 		described = f"{name}: {message}" if message else name
@@ -891,7 +893,8 @@ def scan_text(path: str, text: str) -> dict[str, int]:
 	if path in {SELF, SELF_TESTS} or suffix not in SOURCE_SUFFIXES:
 		return counts
 	counts["suppressions"] = len(SUPPRESSION.findall(text))
-	counts["todo_unlinked"] = len(TODO.findall(text))
+	if suffix != ".py":  # a Python file's are counted by todo_lines, which tells a comment from code
+		counts["todo_unlinked"] = len(TODO.findall(text))
 	counts["dry_todo"] = len(DRY_TODO.findall(text))
 	if suffix in STYLE_SUFFIXES:
 		counts["css_important"] = len(IMPORTANT.findall(text))
@@ -914,6 +917,26 @@ def explicit_any_lines(path: str, text: str) -> list[int]:
 				first = first or token.string
 				if token.string == "Any" and first not in {"from", "import"}:
 					lines.append(token.start[0])
+	except (tokenize.TokenError, SyntaxError) as error:
+		raise ToolFailed(f"scan: {path} does not tokenize: {error}") from error
+	return lines
+
+
+def todo_lines(path: str, text: str) -> list[int]:
+	"""The line of each unlinked TODO, FIXME or XXX in a Python file's comments and docstrings. Read from its tokens,
+	so a name (Kind.TODO) or a value ("XXX", the code for no currency) doesn't count."""
+	lines: list[int] = []
+	between = {tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.COMMENT}
+	starts = True
+	try:
+		for token in tokenize.generate_tokens(io.StringIO(text).readline):
+			if token.type == tokenize.COMMENT or (token.type == tokenize.STRING and starts):
+				for found in TODO.finditer(token.string):
+					lines.append(token.start[0] + token.string.count("\n", 0, found.start()))
+			if token.type == tokenize.NEWLINE:
+				starts = True
+			elif token.type not in between:
+				starts = False
 	except (tokenize.TokenError, SyntaxError) as error:
 		raise ToolFailed(f"scan: {path} does not tokenize: {error}") from error
 	return lines
@@ -966,6 +989,8 @@ def scan(root: Path, out: Path, fork: Fork | None = None) -> int:
 			if file.suffix == ".py" and (fork is None or path in fork.lines):
 				uses = explicit_any_lines(path, text)
 				explicit_any += sum(1 for line in uses if fork is None or fork.owns(path, line))
+				notes = [] if path in {SELF, SELF_TESTS} else todo_lines(path, text)
+				totals["todo_unlinked"] += sum(1 for line in notes if fork is None or fork.owns(path, line))
 			if fork is not None:
 				text = owned_text(path, text, fork)
 			for key, value in scan_text(path, text).items():

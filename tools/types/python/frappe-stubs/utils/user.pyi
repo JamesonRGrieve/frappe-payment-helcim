@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of frappe/utils/user.py (frappe v16.62.2, MIT): only the names the in-house apps use, with the source's own annotations.
+def get_users_with_role(role: str) -> list[str]: ...

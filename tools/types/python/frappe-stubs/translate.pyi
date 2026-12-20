@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of frappe/translate.py (frappe v16.62.2, MIT): only the names the in-house apps use, with the source's own annotations.
+from collections.abc import Generator
+from contextlib import contextmanager
+
+# translate.py:135. The merged translations of a language (app files and user translations); {} for an empty code.
+def get_all_translations(lang: str) -> dict[str, str]: ...
+# translate.py:129. get_all_translations for the session language.
+def get_messages_for_boot() -> dict[str, str]: ...
+# translate.py:239. Drops the cached translation assets (and the boot info).
+def clear_cache() -> None: ...
+# translate.py:944. DocTypes (and custom ones) marked translated_doctype, without duplicates.
+def get_translated_doctypes() -> list[str]: ...
+# translate.py:952. Switches the language of the print globals for the with-block, then restores them.
+@contextmanager
+def print_language(language: str) -> Generator[None]: ...

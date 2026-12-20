@@ -24,5 +24,32 @@
 	},
 	"assist": {
 		"enabled": false
-	}
+	},
+	"overrides": [
+		{
+			"includes": [
+				"**/public/js/**",
+				"**/www/**"
+			],
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noRedundantUseStrict": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": [
+				"**/crm_form_script.js"
+			],
+			"linter": {
+				"rules": {
+					"correctness": {
+						"noUnusedVariables": "off"
+					}
+				}
+			}
+		}
+	]
 }

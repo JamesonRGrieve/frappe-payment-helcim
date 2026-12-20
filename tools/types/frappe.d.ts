@@ -37,6 +37,8 @@ interface FrappeDocField {
 /** A child table's grid (form/grid.js). */
 interface FrappeGrid {
 	get_selected_children(): FrappeDoc[];
+	/** form/grid.js:1637. */
+	add_custom_button(label: string, click: () => void, position?: "bottom" | "top"): JQuery;
 	refresh(): void;
 }
 
@@ -49,11 +51,14 @@ interface FrappeField {
 
 /** A control made outside a form (page.add_field, ui/page.js:1223). */
 interface FrappeControl extends FrappeField {
+	/** The input element of a data-like control (form/controls/data.js). */
+	readonly $input: JQuery;
 	get_value(): FrappeValue;
 	set_value(value: FrappeValue): Promise<void>;
 }
 
-type FrappeQuery = () => { filters: Record<string, FrappeFilterValue> };
+/** A get_query result: `query` names a whitelisted method, `filters` narrows the link's rows; either may be omitted (form/controls/link.js). */
+type FrappeQuery = () => { query?: string; filters?: Record<string, FrappeFilterValue> };
 
 /** frm.dashboard (form/dashboard.js). */
 interface FrappeFormDashboard {
@@ -82,6 +87,10 @@ interface FrappeForm<D extends FrappeDoc = FrappeDoc> {
 	readonly $wrapper: JQuery;
 	readonly perm: readonly { readonly read?: 0 | 1; readonly write?: 0 | 1 }[];
 	readonly script_manager: { trigger(event: string, doctype?: string, name?: string): Promise<void> };
+	readonly docname: string;
+	readonly meta: { readonly is_submittable?: 0 | 1; readonly name: string };
+	/** form/form.js: the user's permission on this document. */
+	has_perm(ptype: string): boolean;
 	is_dirty(): boolean;
 	dirty(): void;
 	readonly doctype: string;
@@ -116,6 +125,8 @@ type FrappeFormEvent<D extends FrappeDoc> = (frm: FrappeForm<D>, cdt: string, cd
 
 interface FrappeCallResult<T> {
 	readonly message: T;
+	/** The traceback of a failed call, when the server sends one. */
+	readonly exc?: string;
 }
 
 type FrappeSelectOptions = string | readonly string[] | readonly { readonly value: string; readonly label: string }[];
@@ -196,7 +207,8 @@ interface FrappePage {
 interface FrappeListView {
 	readonly doctype: string;
 	readonly page: FrappePage;
-	get_checked_items(): FrappeDoc[];
+	get_checked_items(only_docnames?: false): FrappeDoc[];
+	get_checked_items(only_docnames: true): string[];
 	refresh(): void;
 }
 
@@ -204,13 +216,16 @@ interface FrappeListViewSettings<D extends FrappeDoc = FrappeDoc> {
 	readonly hide_name_column?: boolean;
 	readonly hide_name_filter?: boolean;
 	readonly add_fields?: readonly string[];
+	/** The filters a list opens with: [fieldname, operator, value]. */
+	readonly filters?: readonly (readonly [fieldname: string, operator: string, value: FrappeFilterValue])[];
 	readonly formatters?: Readonly<Record<string, (value: string | null, df: FrappeDocField, doc: D) => string>>;
 	readonly get_indicator?: (doc: D) => readonly [label: string, colour: string, filter: string] | undefined;
 	readonly onload?: (listview: FrappeListView) => void;
 }
 
 interface FrappePromptField {
-	readonly fieldname: string;
+	/** Section Break, Column Break and HTML fields may go without one. */
+	readonly fieldname?: string;
 	readonly label?: string;
 	readonly fieldtype: string;
 	readonly description?: string;
@@ -227,7 +242,11 @@ interface FrappePromptField {
 	readonly fields?: readonly FrappePromptField[];
 	readonly cannot_add_rows?: boolean;
 	readonly in_place_edit?: boolean;
+	/** form/grid.js:436. */
+	readonly cannot_delete_rows?: boolean;
 	readonly change?: () => void;
+	/** A Button field's handler. */
+	readonly click?: () => void;
 }
 
 interface FrappeCallOptions<T> {
@@ -238,6 +257,8 @@ interface FrappeCallOptions<T> {
 	readonly freeze_message?: string;
 	readonly silent?: boolean;
 	readonly callback?: (result: FrappeCallResult<T>) => void;
+	/** request.js:103: the failed request's jqXHR, or nothing for a status request.js handles itself. */
+	readonly error?: (request?: { readonly status: number; readonly responseJSON?: Readonly<Record<string, FrappeJson>> }) => void;
 	readonly error_handlers?: Readonly<Record<string, (result: FrappeCallResult<unknown>) => void>>;
 }
 
@@ -248,6 +269,8 @@ interface FrappeDialogOptions {
 	readonly fields: readonly FrappePromptField[];
 	readonly primary_action_label?: string;
 	readonly primary_action?: (values: FrappeDialogValues) => void;
+	/** ui/field_group.js:106: leaves the first field unfocused. */
+	readonly no_focus?: boolean;
 }
 
 interface FrappeDialog {
@@ -322,7 +345,8 @@ interface FrappeFileUploader {
 /** frappe.views.calendar[doctype] (views/calendar/calendar.js). */
 interface FrappeCalendarSettings {
 	readonly field_map: Readonly<Record<string, string>>;
-	readonly filters?: readonly FrappePromptField[];
+	/** Standard filters by docfield name, or whole filter fields. */
+	readonly filters?: readonly (string | FrappePromptField)[];
 	readonly get_events_method?: string;
 }
 
@@ -335,13 +359,19 @@ interface FrappeTreeViewSettings {
 interface Moment {
 	format(format?: string): string;
 	isBefore(other: Moment | string): boolean;
-	from(other: Moment | string): string;
+	from(other: Moment | string, withoutSuffix?: boolean): string;
 }
 
 interface JQuery {
 	readonly length: number;
 	html(markup: string): JQuery;
 	find(selector: string): JQuery;
+	appendTo(target: JQuery | string | HTMLElement): JQuery;
+	prependTo(target: JQuery | string | HTMLElement): JQuery;
+	text(value: string | number): JQuery;
+	text(): string;
+	children(selector?: string): JQuery;
+	slice(start: number, end?: number): JQuery;
 	css(props: Readonly<Record<string, string | number>>): JQuery;
 	append(content: JQuery | string): JQuery;
 	prepend(content: JQuery | string): JQuery;
@@ -379,6 +409,11 @@ declare const frappe: {
 	datetime: {
 		str_to_user(value: string): string;
 		get_today(): string;
+		/** utils/datetime.js:222: moment_to_date_obj when as_obj, else the date in the default format. */
+		now_date(as_obj?: false): string;
+		now_date(as_obj: true): Date;
+		/** utils/datetime.js:89: moment(d1).diff(d2, "days"). */
+		get_day_diff(d1: string | Date | Moment, d2: string | Date | Moment): number;
 		now_datetime(): string;
 		system_datetime(as_obj?: false): string;
 		system_datetime(as_obj: true): Moment;
@@ -420,6 +455,8 @@ declare const frappe: {
 		with_doctype(doctype: string, callback?: () => void): Promise<void>;
 		get_new_doc(doctype: string, parent_doc?: FrappeDoc, parentfield?: string): FrappeDoc;
 		add_child(parent_doc: FrappeDoc, doctype: string, parentfield: string): FrappeDoc;
+		/** model/create_new.js:254: with two arguments, the second is the table's fieldname. */
+		add_child(parent_doc: FrappeDoc, parentfield: string): FrappeDoc;
 		set_value(doctype: string, name: string, fieldname: string, value: FrappeValue): Promise<void>;
 		clear_doc(doctype: string, name: string): void;
 	};
@@ -446,10 +483,10 @@ declare const frappe: {
 	query_reports: Record<string, FrappeQueryReport>;
 	listview_settings: Record<string, FrappeListViewSettings>;
 	msgprint(message: string | { readonly title?: string; readonly message: string; readonly indicator?: string }, title?: string): void;
-	show_alert(alert: { readonly message: string; readonly indicator?: string }, seconds?: number): void;
+	show_alert(alert: string | { readonly message: string; readonly indicator?: string }, seconds?: number): void;
 	throw(message: string): never;
 	prompt(
-		fields: readonly FrappePromptField[],
+		fields: FrappePromptField | readonly FrappePromptField[],
 		callback: (values: Record<string, FrappeValue>) => void,
 		title?: string,
 		primary_label?: string,
@@ -470,7 +507,7 @@ declare function format_currency(value: number, currency?: string): string;
 declare function flt(value: FrappeValue, precision?: number): number;
 
 /** utils/number_format.js:90. */
-declare function format_number(value: number, format?: string, decimals?: number): string;
+declare function format_number(value: FrappeValue, format?: string, decimals?: number): string;
 
 /** utils/pretty_date.js:81. */
 declare function comment_when(datetime: string, mini?: boolean): string;

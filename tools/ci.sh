@@ -96,7 +96,7 @@ KNOWN_UPSTREAM_FAILURES=()
 # app itself before devtools holds its files. Lint fetches it over https and runs `sync_app check` on the checkout:
 # any file that differs from the reference outside this knob block fails the gate (REFERENCE_DRIFT, rc 2). The fix is
 # `python3 -m devtools.sync_app sync <checkout>` at that commit, never a hand edit.
-DEVTOOLS_REF=db71daa87d3e8c77afd6867bd6e41a108ec6b498
+DEVTOOLS_REF=53981befd3f26eaf0752a85b8f3b3185a63691e8
 # --------------------------------------------------------------------------------------------------------------------
 BENCH_DIR=/home/frappe/frappe-bench
 DB_ROOT_PASSWORD=ci-root
@@ -504,8 +504,10 @@ measure basedpyright 900 $TYPES/bin/basedpyright --pythonpath "$BENCH_DIR/env/bi
 # --verifytypes reads neither --pythonpath nor the project's config: it finds the package through whichever python3
 # is first on PATH, with no project root to search. So the bench's env/bin goes first on PATH, where the app is
 # installed editable (nhw run 1227: the system python3 has no new_home_warranty, so both roots were empty and it
-# reported "No py.typed file found").
-measure verifytypes 900 env PATH="$BENCH_DIR/env/bin:$PATH" $TYPES/bin/basedpyright \
+# reported "No py.typed file found"). It reads no stubPath either, so the shared stubs go on PYTHONPATH, where it finds
+# them as stub packages; without them frappe's source leaves every Document subclass unknown.
+measure verifytypes 900 env PATH="$BENCH_DIR/env/bin:$PATH" \
+	PYTHONPATH="$ROOT/tools/types/python${PYTHONPATH:+:$PYTHONPATH}" $TYPES/bin/basedpyright \
 	--verifytypes "$APP" --ignoreexternal --outputjson
 if [ -n "$UPSTREAM_BASE" ]; then
 	measure vulture 300 $TYPES/bin/vulture --min-confidence "$VULTURE_MIN_CONFIDENCE" "${fork_py[@]}"

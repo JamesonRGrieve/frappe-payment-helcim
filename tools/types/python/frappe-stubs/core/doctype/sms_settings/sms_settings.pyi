@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of frappe/core/doctype/sms_settings/sms_settings.py (frappe v16.62.2, MIT): only the names the in-house apps use, with the source's own annotations.
+def send_sms(receiver_list: str | list[str], msg: str, sender_name: str = ..., success_msg: bool = ...) -> object: ...

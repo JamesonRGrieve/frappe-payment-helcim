@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of erpnext/accounts/doctype/accounting_dimension/accounting_dimension.py (erpnext v16.62.0, GPL-3.0): only the names the in-house apps use, with the source's own annotations.
+from collections.abc import Sequence
+from frappe.model.document import Document
+def make_dimension_in_accounting_doctypes(doc: Document, doclist: Sequence[str] | None = ...) -> None: ...
+def delete_accounting_dimension(doc: Document) -> None: ...

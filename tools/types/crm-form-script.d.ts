@@ -30,7 +30,8 @@ interface CrmDialogField {
 	readonly fieldname: string;
 	readonly fieldtype: string;
 	readonly label?: string;
-	readonly options?: string;
+	/** A Select's choices: newline-separated text, or {label, value} pairs (form/controls/select.js set_options). */
+	readonly options?: string | readonly { readonly label: string; readonly value: string }[];
 	readonly reqd?: 0 | 1;
 	readonly default?: FrappeValue;
 }

@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of erpnext/controllers/subcontracting_inward_controller.py (erpnext v16.62.0, GPL-3.0): the mixin class only; no app names a member.
+class SubcontractingInwardController: ...

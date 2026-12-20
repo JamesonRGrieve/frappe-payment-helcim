@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of erpnext/__init__.py (erpnext v16.62.0, GPL-3.0): only the names the in-house apps use, with the source's own annotations.
+def get_company_currency(company: str) -> str | None: ...

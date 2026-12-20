@@ -161,8 +161,20 @@ class Scans(unittest.TestCase):
 		)
 		counts = ratchet.scan_text("app/claim.py", text)
 		self.assertEqual(counts["suppressions"], 2)
-		self.assertEqual(counts["todo_unlinked"], 1)
 		self.assertEqual(counts["dry_todo"], 1)
+		self.assertEqual(ratchet.todo_lines("app/claim.py", text), [3])
+		self.assertEqual(
+			ratchet.scan_text("app/public/js/a.js", "// TODO tidy\n// TODO(#12)\n")["todo_unlinked"], 1
+		)
+
+	def test_python_todos_count_in_comments_and_docstrings_not_in_names_or_values(self) -> None:
+		text = (
+			'"""Claims.\n\nTODO split this.\n"""\nTODO = "todo"\nrows = [\n\t"XXX",\n\tKind.TODO,  # FIXME order\n]\n\n'
+			'def read() -> str:\n\t# a note\n\t"""XXX later"""\n\treturn "TODO"\n'
+		)
+		self.assertEqual(ratchet.todo_lines("app/claim.py", text), [3, 8, 13])
+		with self.assertRaises(ratchet.ToolFailed):
+			ratchet.todo_lines("app/claim.py", "x = (\n")
 
 	def test_js_suppressions(self) -> None:
 		text = "// @ts-ignore\n// @ts-nocheck\n// biome-ignore lint: x\n/* eslint-disable */\n"
@@ -710,8 +722,10 @@ class Methods(unittest.TestCase):
 	def test_completeness_listing_names_each_symbol_without_a_known_type(self) -> None:
 		at = {"start": {"line": 9}}
 		where = {"file": "/b/app/app/api.py", "message": "Return type is unknown", "range": at}
+		docstring = {"file": "/b/app/app/api.py", "message": "No docstring found for function", "range": at}
+		notes = ["x", docstring, where]
 		symbols = [
-			{"name": "app.api.fetch", "isExported": True, "isTypeKnown": False, "diagnostics": ["x", where]},
+			{"name": "app.api.fetch", "isExported": True, "isTypeKnown": False, "diagnostics": notes},
 			{"name": "app.api.Row", "isExported": True, "isTypeKnown": True, "isTypeAmbiguous": True},
 			{"name": "app.api.done", "isExported": True, "isTypeKnown": True},
 			{"name": "app.api._hidden", "isExported": False, "isTypeKnown": False},

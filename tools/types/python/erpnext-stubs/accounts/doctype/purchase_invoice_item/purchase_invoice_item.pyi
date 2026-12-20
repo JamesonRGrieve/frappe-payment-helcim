@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Partial stub, drafted from erpnext/accounts/doctype/purchase_invoice_item/purchase_invoice_item.py
 # (erpnext v16.62.0, GPL-3.0) by its AST: its auto-generated field types, and every method and function as the
-# source annotates it (Incomplete where it does not). Other module-level names come through __getattr__.
+# source annotates it. Other module-level names come through __getattr__.
 from typing import Any, Literal
 
-from _typeshed import Incomplete
 
 from frappe.model.document import Document
 from frappe.types import DF
@@ -98,4 +97,4 @@ class PurchaseInvoiceItem(Document):
 	weight_uom: DF.Link | None
 	wip_composite_asset: DF.Link | None
 
-def __getattr__(name: str) -> Incomplete: ...
+def __getattr__(name: str) -> object: ...

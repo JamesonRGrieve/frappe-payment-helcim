@@ -20,15 +20,41 @@ jobs:
     runs-on: frappe-ci
     timeout-minutes: 150
     steps:
+      - name: Look for this commit's own earlier pass
+        # A merge moves the default branch to a commit its gate branch has just passed. The same commit isn't tested
+        # twice: the steps below are skipped only when the forge itself lists a success of this job for this exact
+        # commit. No answer, or any other answer, runs everything.
+        id: earlier
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: |
+          command -v node >/dev/null || exit 0
+          node - <<'JS'
+          const { FORGE_TOKEN, GITHUB_API_URL, GITHUB_OUTPUT, GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
+          const url = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/statuses?limit=50`;
+          const options = { headers: { Authorization: `token ${FORGE_TOKEN}` }, signal: AbortSignal.timeout(20000) };
+          fetch(url, options)
+            .then((reply) => (reply.ok ? reply.json() : Promise.reject(new Error(`HTTP ${reply.status}`))))
+            .then((statuses) => {
+              const passed = statuses.some((s) => s.status === "success" && s.context === "CI / test (push)");
+              console.log(passed ? `${GITHUB_SHA} has already passed: nothing to run again` : "no earlier pass");
+              if (passed) require("node:fs").appendFileSync(GITHUB_OUTPUT, "passed=true\n");
+            })
+            .catch((error) => console.log(`could not ask the forge (${error.message}): running everything`));
+          JS
       - name: Install git and node
+        if: steps.earlier.outputs.passed != 'true'
         # The prebuilt Frappe CI image has both; a plain ERPNext image installs them.
         run: |
           if command -v git >/dev/null && command -v nodejs >/dev/null; then git --version; exit 0; fi
           echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
           apt-get update -qq && apt-get install -y -qq --no-install-recommends git nodejs >/dev/null
       - uses: https://code.forgejo.org/actions/checkout@v4
+        if: steps.earlier.outputs.passed != 'true'
         # The whole history, so a soft fork's tools/ci.sh UPSTREAM_BASE is in the checkout (fork mode diffs against it).
         with:
           fetch-depth: 0
       - name: Lint, install, migrate, tests with coverage, uninstall
+        if: steps.earlier.outputs.passed != 'true'
         run: bash tools/ci.sh

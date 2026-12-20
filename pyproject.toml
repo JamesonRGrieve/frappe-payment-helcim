@@ -24,6 +24,7 @@ build-backend = "flit_core.buildapi"
 frappe = ">=16.0.0,<17.0.0"
 
 [tool.basedpyright]
+extraPaths = [".", "tools"]
 # Python stack standard and the operator's 2026-12-14 order (full type coverage): strict, with the error count a
 # one-way ratchet to zero in tools/ratchet.py (.ratchet-baseline.json).
 typeCheckingMode = "strict"

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of erpnext/controllers/selling_controller.py (erpnext v16.62.0, GPL-3.0): only the names the in-house apps use.
+from erpnext.controllers.stock_controller import StockController
+
+class SellingController(StockController):
+	# selling_controller.py:29. Adds the document's onload data (customer address and contact, product bundles).
+	def onload(self) -> None: ...
+	# L.60. The selling-side checks (price list country, discounts, sales team, duplicate items, warehouses).
+	def validate(self) -> None: ...
+	# L.85. Recomputes commission and contributions after an update on a submitted document.
+	def before_update_after_submit(self) -> None: ...
+	# L.161. AccountsController's fill-in, then the lead or customer contact, address, price list and item details.
+	def set_missing_values(self, for_validate: bool = ...) -> None: ...

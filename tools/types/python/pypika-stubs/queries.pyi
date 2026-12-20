@@ -9,16 +9,22 @@ from typing import Literal, Self, overload
 
 from frappe.database.database import FieldValue, Row
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence, Set as AbstractSet
 from copy import copy
 from functools import reduce
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 from pypika.enums import Dialects, JoinType, ReferenceOption, SetOperation
-from pypika.terms import ArithmeticExpression, Criterion, EmptyCriterion, Field, Function, Index, Node, PeriodCriterion, Rollup, Star, Term, Tuple, ValueWrapper
+from pypika.terms import ContainsCriterion, ArithmeticExpression, Criterion, EmptyCriterion, Field, Function, Index, Node, PeriodCriterion, Rollup, Star, Term, Tuple, ValueWrapper
 from pypika.utils import JoinException, QueryException, RollupException, SetOperationException, builder, format_alias_sql, format_quotes, ignore_copy
 __author__ = 'Timothy Heys'
 __email__ = 'theys@kayak.com'
 QB = TypeVar('QB', bound='QueryBuilder')
+
+# Added: the Field that a table or query attribute gives. Its isin takes any list, tuple, set or frozenset of values
+# (terms.py's annotation leaves them unparameterised, which reads as partly Unknown in dropshipping payment.py and routing.py).
+class _TypedField(Field):
+    def isin(self, arg: Sequence[object] | AbstractSet[object] | Term) -> ContainsCriterion:
+        ...
 
 class Selectable(Node):
 
@@ -29,7 +35,7 @@ class Selectable(Node):
     def as_(self, alias: str) -> None:
         ...
 
-    def field(self, name: str) -> Field:
+    def field(self, name: str) -> _TypedField:
         ...
 
     @property
@@ -37,11 +43,11 @@ class Selectable(Node):
         ...
 
     @ignore_copy
-    def __getattr__(self, name: str) -> Field:
+    def __getattr__(self, name: str) -> _TypedField:
         ...
 
     @ignore_copy
-    def __getitem__(self, name: str) -> Field:
+    def __getitem__(self, name: str) -> _TypedField:
         ...
 
     def get_table_name(self) -> str:
@@ -111,7 +117,7 @@ class Table(Selectable):
     def __str__(self) -> str:
         ...
 
-    def __eq__(self, other) -> bool:
+    def __eq__(self, other: object) -> bool:
         ...
 
     def __repr__(self) -> str:
@@ -212,11 +218,11 @@ class Query:
         ...
 
     @classmethod
-    def update(cls, table: str | Table, **kwargs) -> QueryBuilder:
+    def update(cls, table: str | Table, **kwargs: object) -> QueryBuilder:
         ...
 
     @classmethod
-    def Table(cls, table_name: str, **kwargs) -> _TableClass:
+    def Table(cls, table_name: str, **kwargs: object) -> _TableClass:
         ...
 
     @classmethod
@@ -236,7 +242,7 @@ class _SetOperation(Selectable, Term):
     def run(self, *, as_dict: bool | int = ..., as_list: bool | int = ..., debug: bool | int = ..., pluck: bool = ..., **kwargs: object) -> object: ...
     def walk(self) -> tuple[str, dict[str, object]]: ...
 
-    def __init__(self, base_query: QueryBuilder, set_operation_query: QueryBuilder, set_operation: SetOperation, alias: str | None=None, wrapper_cls: type[ValueWrapper]=ValueWrapper):
+    def __init__(self, base_query: QueryBuilder, set_operation_query: QueryBuilder, set_operation: SetOperation, alias: str | None=None, wrapper_cls: type[ValueWrapper]=ValueWrapper) -> None:
         ...
 
     @builder
@@ -313,7 +319,7 @@ class QueryBuilder(Selectable, Term):
     QUERY_ALIAS_QUOTE_CHAR = None
     QUERY_CLS = Query
 
-    def __init__(self, dialect: Dialects | None=None, wrap_set_operation_queries: bool=True, wrapper_cls: type[ValueWrapper]=ValueWrapper, immutable: bool=True, as_keyword: bool=False):
+    def __init__(self, dialect: Dialects | None=None, wrap_set_operation_queries: bool=True, wrapper_cls: type[ValueWrapper]=ValueWrapper, immutable: bool=True, as_keyword: bool=False) -> None:
         ...
 
     def __copy__(self) -> QueryBuilder:
@@ -542,7 +548,7 @@ class QueryBuilder(Selectable, Term):
     def get_sql(self, with_alias: bool=False, subquery: bool=False, **kwargs: Any) -> str:
         ...
 
-    def _apply_pagination(self, querystring: str, **kwargs) -> str:
+    def _apply_pagination(self, querystring: str, **kwargs: object) -> str:
         ...
 
     def _with_sql(self, **kwargs: Any) -> str:
@@ -551,7 +557,7 @@ class QueryBuilder(Selectable, Term):
     def _distinct_sql(self, **kwargs: Any) -> str:
         ...
 
-    def _for_update_sql(self, **kwargs) -> str:
+    def _for_update_sql(self, **kwargs: object) -> str:
         ...
 
     def _select_sql(self, **kwargs: Any) -> str:
@@ -621,7 +627,7 @@ class QueryBuilder(Selectable, Term):
     def _set_sql(self, **kwargs: Any) -> str:
         ...
 
-    def pipe(self, func, *args, **kwargs):
+    def pipe(self, func: Callable[..., object], *args: object, **kwargs: object) -> object:
         ...
 
 class Joiner(Generic[QB]):
@@ -719,7 +725,7 @@ class CreateQueryBuilder:
         ...
 
     @builder
-    def period_for(self, name, start_column: str | Column, end_column: str | Column) -> None:
+    def period_for(self, name: str, start_column: str | Column, end_column: str | Column) -> None:
         ...
 
     @builder
@@ -748,10 +754,10 @@ class CreateQueryBuilder:
     def _create_table_sql(self, **kwargs: Any) -> str:
         ...
 
-    def _table_options_sql(self, **kwargs) -> str:
+    def _table_options_sql(self, **kwargs: object) -> str:
         ...
 
-    def _column_clauses(self, **kwargs) -> list[str]:
+    def _column_clauses(self, **kwargs: object) -> list[str]:
         ...
 
     def _period_for_clauses(self, **kwargs) -> list[str]:

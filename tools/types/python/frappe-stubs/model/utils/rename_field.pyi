@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of frappe/model/utils/rename_field.py (frappe v16.62.2, MIT): only the names the in-house apps use, with the source's own annotations.
+def rename_field(doctype: str, old_fieldname: str, new_fieldname: str, validate: bool = ...) -> None: ...

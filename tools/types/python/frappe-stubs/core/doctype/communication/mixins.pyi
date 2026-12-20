@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Partial stub of frappe/core/doctype/communication/mixins.py (frappe v16.62.2, MIT): the mixin class only; no app names a member.
+class CommunicationEmailMixin: ...
