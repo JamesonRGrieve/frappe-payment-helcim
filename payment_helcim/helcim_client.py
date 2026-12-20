@@ -212,6 +212,10 @@ class Transport(Protocol):
 transport: Transport = requests.request
 
 
+def _has_errors(data: object) -> bool:
+	return isinstance(data, dict) and bool(cast("Json", data).get("errors"))
+
+
 def _send(
 	method: str, api_token: str, path: str, body: Json | None = None, idempotency: str | None = None
 ) -> object:
@@ -220,7 +224,7 @@ def _send(
 		headers["idempotency-key"] = idempotency
 	response = transport(method, API_BASE + path, json=body, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
 	data: object = response.json() if response.content else {}
-	if response.status_code >= 400 or (isinstance(data, dict) and cast("Json", data).get("errors")):
+	if response.status_code >= 400 or _has_errors(data):
 		raise HelcimError(
 			f"Helcim {path} failed with HTTP {response.status_code}", data, response.status_code
 		)
