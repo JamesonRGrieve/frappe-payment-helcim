@@ -13,13 +13,12 @@ usage: python3 -m tools.gen_fixtures [--check]"""
 import json
 import sys
 from pathlib import Path
-from typing import Any
 
 OUT = Path(__file__).resolve().parent.parent / "payment_helcim" / "tests" / "fixtures"
 SERVER_IP = "127.0.0.1"
 FIXTURES: dict[str, str] = {}
 
-type Json = dict[str, Any]
+type Json = dict[str, object]
 
 
 def write(name: str, description: str, page: str, exchanges: list[Json]) -> None:
