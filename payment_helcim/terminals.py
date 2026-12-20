@@ -269,7 +269,7 @@ def keep_cancellation(data: dict[str, object]) -> None:
 def was_cancelled(asked: Asked) -> bool:
 	name = asked.number if asked.kind == PURCHASE else asked.device
 	at = cast("float | None", frappe.cache.get_value(f"{CACHE_PREFIX}cancelled:{name}"))
-	return bool(at) and cast("float", at) >= asked.sent_at
+	return at is not None and at >= asked.sent_at
 
 
 def expect_refund(card: str) -> None:
