@@ -20,7 +20,7 @@ class Response:
 	def __init__(self, status: int, body: object) -> None:
 		self.status_code = status
 		self._body = body
-		self.content = json.dumps(body).encode() if body is not None else b""
+		self.content: bytes = json.dumps(body).encode() if body is not None else b""
 
 	def json(self) -> object:
 		return self._body
@@ -30,7 +30,7 @@ class Replay:
 	"""A transport (``requests.request``'s signature) serving recorded exchanges, each at most once."""
 
 	def __init__(self, *exchanges: dict[str, object]) -> None:
-		self.pending = [dict(e) for e in exchanges]
+		self.pending: list[dict[str, object]] = [dict(e) for e in exchanges]
 
 	@classmethod
 	def of(cls, *fixture_names: str) -> Self:

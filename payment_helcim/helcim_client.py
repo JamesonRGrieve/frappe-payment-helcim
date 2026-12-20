@@ -9,7 +9,7 @@ import hmac
 import json
 from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Protocol, cast
+from typing import Protocol, Required, TypedDict, cast
 
 import requests
 
@@ -27,6 +27,16 @@ HOLD_DAYS = 6
 type Json = dict[str, object]
 # An amount as ERPNext hands it over (a Currency field's float, a Decimal, or text).
 type Amount = Decimal | float | int | str
+
+
+class Transaction(TypedDict, total=False):
+	"""The keys read of a HelcimPay.js transaction (the ``data`` of a SUCCESS eventMessage)."""
+
+	transactionId: Required[object]
+	type: str
+	status: str
+	amount: str | float | int
+	currency: str
 
 
 class HelcimError(Exception):
@@ -64,7 +74,7 @@ def response_hash(data: Mapping[str, object], secret_token: str) -> str:
 def is_valid_response(data: object, received_hash: object, secret_token: str | None) -> bool:
 	if not (secret_token and received_hash and isinstance(data, dict)):
 		return False
-	return hmac.compare_digest(response_hash(data, secret_token), str(received_hash))
+	return hmac.compare_digest(response_hash(cast("Json", data), secret_token), str(received_hash))
 
 
 def is_valid_webhook(
@@ -106,7 +116,9 @@ class Response(Protocol):
 	"""What this module reads of an HTTP response (a ``requests.Response`` or a recorded one)."""
 
 	status_code: int
-	content: bytes
+
+	@property
+	def content(self) -> bytes: ...
 
 	def json(self) -> object: ...
 

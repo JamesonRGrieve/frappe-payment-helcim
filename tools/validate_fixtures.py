@@ -24,9 +24,9 @@ import sys
 import urllib.parse
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import cast
 
-from tools.openapi import ApiSpec, OpenApiValidator
+from tools.openapi import ApiSpec, OpenApiValidator, Schema
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "payment_helcim" / "tests" / "fixtures"
@@ -66,7 +66,7 @@ def fetch_https(url: str) -> bytes:
 
 
 def refresh() -> int:
-	pins = {}
+	pins: dict[str, dict[str, str]] = {}
 	for page in PAGES:
 		url = REFERENCE.format(page=page)
 		body = fetch_https(url)
@@ -90,7 +90,8 @@ def refresh() -> int:
 def definitions() -> tuple[list[ApiSpec], list[str]]:
 	"""Each pinned page's definition, and an error for each one whose bytes are not the pinned ones."""
 	pins = json.loads(PINS.read_text())
-	specs, errors = [], []
+	specs: list[ApiSpec] = []
+	errors: list[str] = []
 	for page in PAGES:
 		data = (DEFINITIONS / f"{page}.json").read_bytes()
 		if sha256(data) != pins[page]["definition_sha256"]:
@@ -100,8 +101,9 @@ def definitions() -> tuple[list[ApiSpec], list[str]]:
 	return specs, errors
 
 
-def check_exchange(specs: list[ApiSpec], where: str, exchange: dict[str, Any]) -> list[str]:
-	method, path, status = exchange["method"], exchange["path"], exchange.get("status", 200)
+def check_exchange(specs: list[ApiSpec], where: str, exchange: dict[str, object]) -> list[str]:
+	method, path = cast("str", exchange["method"]), cast("str", exchange["path"])
+	status = cast("int", exchange.get("status", 200))
 	spec = next((s for s in specs if s.operation(method, path) is not None), None)
 	if spec is None:
 		return [f"{where}: {method} {path} is not a Helcim operation"]
@@ -113,7 +115,8 @@ def check_exchange(specs: list[ApiSpec], where: str, exchange: dict[str, Any]) -
 	elif request is not None and schema is None:
 		errors.append(f"{where}: {method} {path} takes no JSON body")
 	elif request is not None:
-		errors += [f"{where} request: {e}" for e in validator.validate(request, schema)]
+		request_schema: Schema = cast("Schema", schema)
+		errors += [f"{where} request: {e}" for e in validator.validate(request, request_schema)]
 	response_schema = spec.response_schema(method, path, status)
 	if response_schema is None:
 		errors.append(f"{where}: {method} {path} documents no JSON response for {status}")

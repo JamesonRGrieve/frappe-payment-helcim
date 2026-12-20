@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import cast
 
 NULL_TYPE = "null"
 OPENAPI_REF_PREFIX = "#/components/schemas/"
@@ -23,7 +23,7 @@ SWAGGER_REF_PREFIX = "#/definitions/"
 MIN_UNION_MEMBERS = 2  # a one-member oneOf/anyOf is a $ref in disguise, validated as that member
 TEMPLATE_PARAMETER = re.compile(r"\\\{[A-Za-z_]+\\\}")
 
-type Schema = dict[str, Any]
+type Schema = dict[str, object]
 
 
 class OpenApiValidator:
@@ -32,7 +32,7 @@ class OpenApiValidator:
 		self._ref_prefix = ref_prefix
 		self._complete = complete_objects
 
-	def validate(self, value: Any, schema: Schema, path: str = "$", optional: bool = False) -> list[str]:
+	def validate(self, value: object, schema: Schema, path: str = "$", optional: bool = False) -> list[str]:
 		"""Every violation, each with its JSON path."""
 		schema = self._resolve(schema)
 		members = self._members(schema)
@@ -47,7 +47,7 @@ class OpenApiValidator:
 		errors: list[str] = []
 		enum = schema.get("enum")
 		if isinstance(enum, list):
-			enum_items = cast("list[Any]", enum)
+			enum_items = cast("list[object]", enum)
 			if not any(same(value, allowed) for allowed in enum_items):
 				errors.append(f"{path} is not one of {', '.join(json.dumps(item) for item in enum_items)}")
 		if isinstance(value, str):
@@ -58,27 +58,27 @@ class OpenApiValidator:
 				errors.append(f"{path} is longer than {max_length}")
 		number = isinstance(value, int | float) and not isinstance(value, bool)
 		minimum, maximum = schema.get("minimum"), schema.get("maximum")
-		if number and isinstance(minimum, int | float) and value < minimum:
+		if number and isinstance(minimum, int | float) and cast("float", value) < minimum:
 			errors.append(f"{path} is below {minimum}")
-		if number and isinstance(maximum, int | float) and value > maximum:
+		if number and isinstance(maximum, int | float) and cast("float", value) > maximum:
 			errors.append(f"{path} is above {maximum}")
 		if isinstance(value, list) and isinstance(schema.get("items"), dict):
-			for index, item in enumerate(cast("list[Any]", value)):
-				errors += self.validate(item, schema["items"], f"{path}[{index}]")
+			for index, item in enumerate(cast("list[object]", value)):
+				errors += self.validate(item, cast("Schema", schema["items"]), f"{path}[{index}]")
 		if ("properties" in schema or "additionalProperties" in schema) and (
 			isinstance(value, dict) or value == []
 		):
 			# PHP-backed APIs send an empty object as [].
 			errors += self._object(
-				cast("dict[str, Any]", value) if isinstance(value, dict) else {}, schema, path
+				cast("dict[str, object]", value) if isinstance(value, dict) else {}, schema, path
 			)
 		return errors
 
-	def _object(self, value: dict[str, Any], schema: Schema, path: str) -> list[str]:
-		properties: dict[str, Schema] = schema.get("properties") or {}
+	def _object(self, value: dict[str, object], schema: Schema, path: str) -> list[str]:
+		properties = cast("dict[str, Schema]", schema.get("properties") or {})
 		listed = schema.get("required")
 		required: list[str] = (
-			[name for name in cast("list[Any]", listed) if isinstance(name, str)]
+			[name for name in cast("list[object]", listed) if isinstance(name, str)]
 			if isinstance(listed, list)
 			else []
 		)
@@ -111,8 +111,8 @@ class OpenApiValidator:
 				if name not in self._schemas:
 					raise LookupError(f"Unknown schema {ref}")
 				schema = self._schemas[name]
-			elif isinstance(one, list) and len(cast("list[Any]", one)) == 1:
-				schema = cast("Schema", cast("list[Any]", one)[0])
+			elif isinstance(one, list) and len(cast("list[object]", one)) == 1:
+				schema = cast("Schema", cast("list[object]", one)[0])
 			elif isinstance(schema.get("allOf"), list):
 				schema = self._merge(schema)
 			else:
@@ -121,21 +121,23 @@ class OpenApiValidator:
 
 	def _merge(self, schema: Schema) -> Schema:
 		"""One schema from an allOf: the members' properties and required lists combined."""
-		members = schema["allOf"]
+		members = cast("list[Schema]", schema["allOf"])
 		merged: Schema = {key: value for key, value in schema.items() if key != "allOf"}
-		properties: dict[str, Schema] = dict(merged.get("properties") or {})
-		required: list[str] = list(merged.get("required") or [])
+		properties: dict[str, Schema] = dict(cast("dict[str, Schema]", merged.get("properties") or {}))
+		required: list[str] = list(cast("list[str]", merged.get("required") or []))
 		for member in members:
 			resolved = self._resolve(member)
-			properties |= resolved.get("properties") or {}
-			required += [name for name in resolved.get("required") or [] if name not in required]
+			properties |= cast("dict[str, Schema]", resolved.get("properties") or {})
+			required += [
+				name for name in cast("list[str]", resolved.get("required") or []) if name not in required
+			]
 			if merged.get("type") is None and resolved.get("type") is not None:
 				merged["type"] = resolved["type"]
 			if "additionalProperties" in resolved and "additionalProperties" not in merged:
 				merged["additionalProperties"] = resolved["additionalProperties"]
 		return {**merged, "properties": properties, "required": required}
 
-	def _any_member(self, value: Any, members: list[Schema], path: str) -> list[str]:
+	def _any_member(self, value: object, members: list[Schema], path: str) -> list[str]:
 		rejections: list[str] = []
 		for member in members:
 			errors = self.validate(value, member, path)
@@ -147,7 +149,7 @@ class OpenApiValidator:
 	@staticmethod
 	def _members(schema: Schema) -> list[Schema] | None:
 		members = schema.get("oneOf") if isinstance(schema.get("oneOf"), list) else schema.get("anyOf")
-		if not isinstance(members, list) or len(cast("list[Any]", members)) < MIN_UNION_MEMBERS:
+		if not isinstance(members, list) or len(cast("list[object]", members)) < MIN_UNION_MEMBERS:
 			return None
 		return cast("list[Schema]", members)
 
@@ -162,7 +164,9 @@ def types_of(schema: Schema) -> list[str]:
 	if isinstance(kind, str):
 		return [kind]
 	return (
-		[item for item in cast("list[Any]", kind) if isinstance(item, str)] if isinstance(kind, list) else []
+		[item for item in cast("list[object]", kind) if isinstance(item, str)]
+		if isinstance(kind, list)
+		else []
 	)
 
 
@@ -170,7 +174,7 @@ def declares_null(schema: Schema) -> bool:
 	return schema.get("nullable") is True or schema.get("x-nullable") is True or NULL_TYPE in types_of(schema)
 
 
-def has_type(value: Any, kind: str) -> bool:
+def has_type(value: object, kind: str) -> bool:
 	match kind:
 		case "null":
 			return value is None
@@ -190,7 +194,7 @@ def has_type(value: Any, kind: str) -> bool:
 			return True
 
 
-def same(value: Any, allowed: Any) -> bool:
+def same(value: object, allowed: object) -> bool:
 	"""Equality as PHP's strict ``in_array`` sees it (a boolean is not a number)."""
 	return type(value) is type(allowed) and value == allowed
 
@@ -203,23 +207,25 @@ class ApiSpec:
 
 	schemas: dict[str, Schema]
 	ref_prefix: str
-	paths: dict[str, dict[str, Any]]
+	paths: dict[str, object]
 	prefix_pattern: str
 
 	@classmethod
-	def of(cls, document: dict[str, Any], prefix_pattern: str) -> ApiSpec:
+	def of(cls, document: dict[str, object], prefix_pattern: str) -> ApiSpec:
 		swagger = "swagger" in document
 		schemas = (
-			document.get("definitions") if swagger else (document.get("components") or {}).get("schemas")
+			document.get("definitions")
+			if swagger
+			else cast("dict[str, object]", document.get("components") or {}).get("schemas")
 		)
 		return cls(
-			dict(schemas or {}),
+			dict(cast("dict[str, Schema]", schemas or {})),
 			SWAGGER_REF_PREFIX if swagger else OPENAPI_REF_PREFIX,
-			dict(document.get("paths") or {}),
+			dict(cast("dict[str, object]", document.get("paths") or {})),
 			prefix_pattern,
 		)
 
-	def operation(self, method: str, path: str) -> dict[str, Any] | None:
+	def operation(self, method: str, path: str) -> dict[str, object] | None:
 		"""The operation for ``method`` on a concrete request path. Literal templates win over templated
 		ones (``/v2/gift-cards/activities`` is not ``/v2/gift-cards/{id}``)."""
 		relative = self._relative(path)
@@ -230,8 +236,8 @@ class ApiSpec:
 			operations = self.paths[template]
 			pattern = "^" + TEMPLATE_PARAMETER.sub("[^/]+", re.escape(template)) + "$"
 			if re.match(pattern, relative) and isinstance(operations, dict) and method in operations:
-				operation = operations[method]
-				return cast("dict[str, Any]", operation) if isinstance(operation, dict) else None
+				operation = cast("dict[str, object]", operations)[method]
+				return cast("dict[str, object]", operation) if isinstance(operation, dict) else None
 		return None
 
 	def response_schema(self, method: str, path: str, status: int = 200) -> Schema | None:
@@ -239,7 +245,7 @@ class ApiSpec:
 		operation = self.operation(method, path)
 		if operation is None:
 			return None
-		responses = operation.get("responses") or {}
+		responses = cast("dict[str, object]", operation.get("responses") or {})
 		key = str(status) if str(status) in responses else "default"
 		return at(responses, (key, "content", "application/json", "schema")) or at(responses, (key, "schema"))
 
@@ -251,11 +257,11 @@ class ApiSpec:
 		"""{name: schema} of the operation's query parameters."""
 		operation = self.operation(method, path) or {}
 		return {
-			str(cast("dict[str, Any]", p)["name"]): cast(
-				"Schema", cast("dict[str, Any]", p).get("schema") or {}
+			str(cast("dict[str, object]", p)["name"]): cast(
+				"Schema", cast("dict[str, object]", p).get("schema") or {}
 			)
-			for p in operation.get("parameters") or []
-			if isinstance(p, dict) and cast("dict[str, Any]", p).get("in") == "query"
+			for p in cast("list[object]", operation.get("parameters") or [])
+			if isinstance(p, dict) and cast("dict[str, object]", p).get("in") == "query"
 		}
 
 	def _relative(self, path: str) -> str | None:
@@ -265,9 +271,9 @@ class ApiSpec:
 		return relative if count == 1 else None
 
 
-def at(value: Any, keys: tuple[str, ...]) -> Schema | None:
+def at(value: object, keys: tuple[str, ...]) -> Schema | None:
 	for key in keys:
 		if not isinstance(value, dict) or key not in value:
 			return None
-		value = cast("dict[str, Any]", value)[key]
+		value = cast("dict[str, object]", value)[key]
 	return cast("Schema", value) if isinstance(value, dict) else None

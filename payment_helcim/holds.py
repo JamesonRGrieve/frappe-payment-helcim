@@ -7,7 +7,8 @@ Each hold is an Integration Request (service ``Helcim Hold``) holding what the c
 currency, payer, the document it is for, and the dotted paths to call once Helcim approves or refuses it. The
 HelcimPay.js secret token stays in the cache, as for checkout."""
 
-from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, TypedDict, Unpack, cast
 
 import frappe
 from frappe import _
@@ -44,6 +45,29 @@ class HoldRequest(TypedDict):
 	return_url: str
 
 
+class HoldData(TypedDict):
+	"""What ``start`` stores in the Integration Request's data: its amount as text and the gateway."""
+
+	amount: str
+	currency: str
+	title: str
+	description: str
+	payer_email: str
+	reference_doctype: str
+	reference_docname: str
+	on_authorized: str
+	on_failed: str
+	return_url: str
+	gateway_settings: str
+
+
+class HoldSession(TypedDict):
+	"""What ``session`` caches under the checkout token."""
+
+	hold_request: str
+	secret: str
+
+
 def start(settings: HelcimSettings, **request: Unpack[HoldRequest]) -> str:
 	"""Records a hold request and returns the page where the buyer authorises it."""
 	settings.validate_transaction_currency(request["currency"])
@@ -58,12 +82,12 @@ def start(settings: HelcimSettings, **request: Unpack[HoldRequest]) -> str:
 	return get_url(f"/helcim_hold?request={log.name}")
 
 
-def pending(request_name: str, user: str) -> tuple[IntegrationRequest, dict[str, Any], HelcimSettings]:
+def pending(request_name: str, user: str) -> tuple[IntegrationRequest, HoldData, HelcimSettings]:
 	"""The hold request `user` may authorise, its data and its gateway settings."""
 	log = frappe.get_doc("Integration Request", request_name)
 	if log.integration_request_service != SERVICE_NAME:
 		raise frappe.DoesNotExistError
-	data = frappe.parse_json(log.data)
+	data: HoldData = frappe.parse_json(log.data)
 	if data.get("payer_email") != user:
 		raise frappe.PermissionError
 	return log, data, cast("HelcimSettings", frappe.get_doc("Helcim Settings", data["gateway_settings"]))
@@ -87,18 +111,21 @@ def session(request_name: str, user: str) -> str:
 
 
 def confirm(
-	request_name: str, checkout_token: str, event_message: str | dict[str, Any], user: str
+	request_name: str, checkout_token: str, event_message: str | Mapping[str, object], user: str
 ) -> dict[str, object]:
 	"""Checks a HelcimPay.js SUCCESS response for the request (hash, approved preauth, amount, currency), then
 	tells the caller either way."""
 	log, data, _settings = pending(request_name, user)
-	cached = frappe.cache.get_value(SESSION_CACHE_PREFIX + checkout_token)
-	result, received_hash = unwrap_event(event_message)
+	cached: HoldSession | None = cast(
+		"HoldSession | None", frappe.cache.get_value(SESSION_CACHE_PREFIX + checkout_token)
+	)
+	transaction, received_hash = unwrap_event(event_message)
+	result = cast("helcim_client.Transaction", transaction)  # read after is_valid_response
 	ok = (
 		log.status == "Queued"
 		and bool(cached)
 		and cached["hold_request"] == log.name
-		and helcim_client.is_valid_response(result, received_hash, cached["secret"])
+		and helcim_client.is_valid_response(transaction, received_hash, cached["secret"])
 		and str(result.get("status", "")).upper() == helcim_client.APPROVED
 		and str(result.get("type", "")).lower() == helcim_client.PREAUTH
 		and flt(result.get("amount"), 2) == flt(data["amount"], 2)

@@ -6,7 +6,8 @@
 a HelcimPay.js session, Helcim's modal takes the card, and ``confirm`` verifies the signed response
 against the Payment Request's own amount before settling it."""
 
-from typing import TYPE_CHECKING, Any, Unpack, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, TypedDict, Unpack, cast
 from urllib.parse import urlencode
 
 import frappe
@@ -40,17 +41,31 @@ def create_payment_gateway(gateway: str, settings: str, controller: str) -> None
 		).insert(ignore_permissions=True)
 
 
-def unwrap_event(event_message: str | dict[str, Any]) -> tuple[Any, Any]:
+class CheckoutSession(TypedDict):
+	"""What ``start_checkout`` caches under the checkout token."""
+
+	payment_request: str
+	secret: str
+
+
+def unwrap_event(
+	event_message: str | Mapping[str, object],
+) -> tuple[helcim_client.Transaction | None, object]:
 	"""The (transaction data, hash) pair inside a HelcimPay.js SUCCESS eventMessage, which arrives as a
 	JSON string or object shaped {"data": {...}, "hash": "..."}, possibly nested one level as
-	{"data": {"data": {...}, "hash": "..."}}."""
-	message = frappe.parse_json(event_message) if isinstance(event_message, str) else event_message
+	{"data": {"data": {...}, "hash": "..."}}. The data is only trusted once ``is_valid_response`` has checked
+	it is an object."""
+	message: object = frappe.parse_json(event_message) if isinstance(event_message, str) else event_message
 	if not isinstance(message, dict):
 		return None, None
-	inner = message.get("data")
-	if isinstance(inner, dict) and "hash" in inner and isinstance(inner.get("data"), dict):
-		message = inner
-	return message.get("data"), message.get("hash")
+	envelope = cast("dict[str, object]", message)
+	inner = envelope.get("data")
+	if isinstance(inner, dict):
+		nested = cast("dict[str, object]", inner)
+		if "hash" in nested and isinstance(nested.get("data"), dict):
+			envelope = nested
+	data: helcim_client.Transaction | None = cast("helcim_client.Transaction | None", envelope.get("data"))
+	return data, envelope.get("hash")
 
 
 class HelcimSettings(Document):
@@ -94,7 +109,7 @@ class HelcimSettings(Document):
 		)
 		return status
 
-	def validate_transaction_currency(self, currency: str) -> None:
+	def validate_transaction_currency(self, currency: str | None) -> None:
 		if currency not in SUPPORTED_CURRENCIES:
 			frappe.throw(_("Helcim does not support transactions in currency {0}").format(currency))
 
@@ -105,8 +120,9 @@ class HelcimSettings(Document):
 		"""A HelcimPay.js checkout token for ``payment_request``'s own amount. The secret token stays
 		server-side (cache, 60 min) for ``confirm``; it is never stored in the database or sent out."""
 		self.validate_transaction_currency(payment_request.currency)
+		currency = cast("str", payment_request.currency)  # validated above: only CAD and USD pass
 		session = helcim_client.initialize(
-			self.get_password("api_token"), payment_request.grand_total, payment_request.currency
+			self.get_password("api_token"), payment_request.grand_total, currency
 		)
 		token = cast("str", session["checkoutToken"])
 		frappe.cache.set_value(
@@ -130,19 +146,22 @@ class HelcimSettings(Document):
 		return token
 
 	def confirm(
-		self, payment_request: PaymentRequest, checkout_token: str, event_message: str | dict[str, Any]
-	) -> dict[str, Any] | None:
+		self, payment_request: PaymentRequest, checkout_token: str, event_message: str | Mapping[str, object]
+	) -> helcim_client.Transaction | None:
 		"""Validate a HelcimPay.js SUCCESS response for ``payment_request``; returns the approved
 		transaction dict, or None if anything does not match (hash, status, amount, currency)."""
-		session = frappe.cache.get_value(SESSION_CACHE_PREFIX + checkout_token)
+		session: CheckoutSession | None = cast(
+			"CheckoutSession | None", frappe.cache.get_value(SESSION_CACHE_PREFIX + checkout_token)
+		)
 		if not session or session["payment_request"] != payment_request.name:
 			return None
 		data, received_hash = unwrap_event(event_message)
+		approved = cast("helcim_client.Transaction", data)  # read after is_valid_response
 		ok = (
 			helcim_client.is_valid_response(data, received_hash, session["secret"])
-			and str(data.get("status", "")).upper() == helcim_client.APPROVED
-			and flt(data.get("amount"), 2) == flt(payment_request.grand_total, 2)
-			and str(data.get("currency", "")).upper() == payment_request.currency.upper()
+			and str(approved.get("status", "")).upper() == helcim_client.APPROVED
+			and flt(approved.get("amount"), 2) == flt(payment_request.grand_total, 2)
+			and str(approved.get("currency", "")).upper() == cast("str", payment_request.currency).upper()
 		)
 		log = frappe.get_all(
 			"Integration Request",

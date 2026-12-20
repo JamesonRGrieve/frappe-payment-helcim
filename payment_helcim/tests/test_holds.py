@@ -6,6 +6,7 @@ reversal against recorded Helcim exchanges (tests/replay.py), the endpoints, and
 capture and reverse calls are part of the test-account go-live gate."""
 
 import json
+from typing import TYPE_CHECKING, cast
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -15,6 +16,9 @@ from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings impor
 from payment_helcim.templates.pages import helcim_hold as hold_page
 from payment_helcim.tests import helpers
 from payment_helcim.tests.replay import Replay
+
+if TYPE_CHECKING:
+	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
 
 GATEWAY = "_Test Helcim Holds"
 PAYER = "hold.buyer@example.com"
@@ -45,11 +49,14 @@ def success(hash_secret: str = SECRET, **overrides: str) -> str:
 
 
 class TestHelcimHolds(FrappeTestCase):
+	settings: HelcimSettings
+	replay: Replay
+
 	def setUp(self) -> None:
 		frappe.set_user("Administrator")
 		CALLS.clear()
 		self.settings = helpers.ensure_settings(GATEWAY, api_token="token")
-		self.replay = None
+		self.replay = cast("Replay", None)  # set by helcim()
 
 	def tearDown(self) -> None:
 		helcim_client.transport = helcim_client.requests.request
@@ -184,7 +191,7 @@ class TestHelcimHolds(FrappeTestCase):
 			}
 		).insert(ignore_permissions=True)
 		with self.assertRaises(frappe.DoesNotExistError):
-			holds.pending(other.name, PAYER)
+			holds.pending(cast("str", other.name), PAYER)
 
 	def test_the_hold_page_sends_a_guest_to_log_in(self) -> None:
 		request = self.start()

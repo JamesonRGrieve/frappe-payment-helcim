@@ -5,6 +5,7 @@ confirm / refund path is exercised against a Helcim test account (the go-live ga
 
 import hashlib
 import json
+from typing import TYPE_CHECKING, cast
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -22,6 +23,9 @@ SVIX_TIMESTAMP = "1614265330"
 SVIX_BODY = '{"test": 2432232314}'
 SVIX_SIGNATURE = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
 GATEWAY = "_Test Helcim"
+
+if TYPE_CHECKING:
+	from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
 
 
 class TestHelcimSettingsSchema(schema.SchemaCase):
@@ -121,8 +125,9 @@ class TestHelcimSettings(FrappeTestCase):
 	def connection(self, transport: helcim_client.Transport) -> str:
 		helcim_client.transport = transport
 		status = ensure_settings(GATEWAY).test_connection()
-		stored, tested_on = frappe.db.get_value(
-			"Helcim Settings", GATEWAY, ["connection_status", "connection_tested_on"]
+		stored, tested_on = cast(
+			"tuple[str, object]",
+			frappe.db.get_value("Helcim Settings", GATEWAY, ["connection_status", "connection_tested_on"]),
 		)
 		self.assertEqual(stored, status)
 		self.assertIsNotNone(tested_on)
@@ -167,7 +172,7 @@ class TestHelcimSettings(FrappeTestCase):
 		self.assertEqual(ensure_settings(GATEWAY).get_password("api_token"), "test-token")
 
 	def test_confirm_without_session_is_rejected(self) -> None:
-		request = frappe._dict(name="ACC-PRQ-NONE", grand_total=10, currency="CAD")
+		request = cast("PaymentRequest", frappe._dict(name="ACC-PRQ-NONE", grand_total=10, currency="CAD"))
 		self.assertIsNone(ensure_settings(GATEWAY).confirm(request, "unknown-token", "{}"))
 
 	def test_missing_payment_request_is_404(self) -> None:
@@ -191,10 +196,18 @@ class TestHelcimTransport(FrappeTestCase):
 		self.assertEqual(raised.exception.detail, {"errors": ["Merchant account cannot process USD"]})
 
 	def test_errors_in_a_success_response_raise(self) -> None:
-		helcim_client.transport = lambda *args, **kwargs: Response(200, {"errors": ["Invalid amount"]})
+
+		def invalid(*_args: object, **_kwargs: object) -> Response:
+			return Response(200, {"errors": ["Invalid amount"]})
+
+		helcim_client.transport = invalid
 		with self.assertRaises(helcim_client.HelcimError):
 			helcim_client.initialize("test-token", 30, "USD")
 
 	def test_an_empty_response_is_an_empty_result(self) -> None:
-		helcim_client.transport = lambda *args, **kwargs: Response(200, None)
+
+		def empty(*_args: object, **_kwargs: object) -> Response:
+			return Response(200, None)
+
+		helcim_client.transport = empty
 		self.assertEqual(helcim_client.initialize("test-token", 30, "USD"), {})

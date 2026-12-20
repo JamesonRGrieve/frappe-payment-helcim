@@ -6,7 +6,7 @@ settled where the reference's hook leaves the request unpaid, Helcim's signed we
 the card-transaction lookup, and the checkout page."""
 
 import json
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Protocol, cast
 from unittest import mock
 
 import frappe
@@ -20,6 +20,12 @@ from payment_helcim.tests.replay import Replay, unreachable
 
 if TYPE_CHECKING:
 	from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
+
+
+class LogRow(Protocol):
+	status: str
+	output: str | None
+
 
 GATEWAY = "_Test Helcim Checkout"
 COMPANY = "_Test Company 1"
@@ -50,6 +56,10 @@ def success(
 
 
 class TestCheckout(ERPNextTestSuite):
+	request: PaymentRequest
+	request_name: str
+	replay: Replay
+
 	def setUp(self) -> None:
 		frappe.set_user("Administrator")
 		helpers.ensure_settings(GATEWAY, api_token="test-token", webhook_verifier_token=VERIFIER)
@@ -71,7 +81,7 @@ class TestCheckout(ERPNextTestSuite):
 			)
 		self.request = self.payment_request()
 		self.request_name = str(self.request.name)
-		self.replay = None
+		self.replay = cast("Replay", None)  # set by helcim()
 
 	def tearDown(self) -> None:
 		helcim_client.transport = helcim_client.requests.request
@@ -110,23 +120,32 @@ class TestCheckout(ERPNextTestSuite):
 		return self.replay
 
 	def status(self) -> str:
-		return frappe.db.get_value("Payment Request", self.request_name, "status")
+		return cast("str", frappe.db.get_value("Payment Request", self.request_name, "status"))
 
 	def paid_to(self) -> list[tuple[str, float]]:
-		names = frappe.get_all(
-			"Payment Entry Reference",
-			filters={"payment_request": self.request_name, "docstatus": 1},
-			pluck="parent",
+		names = cast(
+			"list[str]",
+			frappe.get_all(
+				"Payment Entry Reference",
+				filters={"payment_request": self.request_name, "docstatus": 1},
+				pluck="parent",
+			),
 		)
 		fields = ["paid_to", "paid_amount"]
-		return sorted(frappe.db.get_value("Payment Entry", name, fields) for name in set(names))
+		return sorted(
+			cast("tuple[str, float]", frappe.db.get_value("Payment Entry", name, fields))
+			for name in set(names)
+		)
 
-	def checkout_log(self) -> list[frappe._dict]:
-		return frappe.get_all(
-			"Integration Request",
-			filters={"reference_docname": self.request_name, "integration_request_service": "Helcim"},
-			fields=["status", "output"],
-			order_by="creation desc",
+	def checkout_log(self) -> list[LogRow]:
+		return cast(
+			"list[LogRow]",
+			frappe.get_all(
+				"Integration Request",
+				filters={"reference_docname": self.request_name, "integration_request_service": "Helcim"},
+				fields=["status", "output"],
+				order_by="creation desc",
+			),
 		)
 
 	def started(self) -> None:
@@ -163,7 +182,9 @@ class TestCheckout(ERPNextTestSuite):
 		self.assertEqual(self.status(), "Paid")
 		self.assertEqual(self.paid_to(), [(BANK, 30)])
 		[log] = self.checkout_log()
-		self.assertEqual((log.status, json.loads(log.output)["transaction_id"]), ("Completed", "20163190"))
+		self.assertEqual(
+			(log.status, json.loads(cast("str", log.output))["transaction_id"]), ("Completed", "20163190")
+		)
 		self.assertIsNone(frappe.cache.get_value(SESSION_CACHE_PREFIX + TOKEN))
 
 	def test_a_declined_or_altered_payment_settles_nothing(self) -> None:

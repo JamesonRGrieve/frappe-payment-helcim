@@ -15,6 +15,8 @@ from werkzeug.wrappers import Request
 import frappe
 
 if TYPE_CHECKING:
+	from werkzeug.datastructures import Headers
+
 	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
 
 
@@ -37,7 +39,7 @@ def page_context(test: TestCase, page: ModuleType, **form: str) -> frappe._dict[
 		frappe.local.form_dict, frappe.local.response, frappe.local.flags.redirect_location = saved
 
 	test.addCleanup(restore)
-	context = frappe._dict()
+	context: frappe._dict[str, object] = frappe._dict()
 	page.get_context(context)
 	return context
 
@@ -62,7 +64,9 @@ def webhook_request(test: TestCase, raw: str, verifier_token: str | None = None)
 		"webhook-signature": f"v1,{signed}",
 		"Content-Type": "application/json",
 	}
-	request = Request(EnvironBuilder(method="POST", data=raw, headers=headers).get_environ())
+	signed_headers: Headers = cast("Headers", headers)
+	builder = EnvironBuilder(method="POST", data=raw, headers=signed_headers)
+	request = Request(builder.get_environ())
 	saved = getattr(frappe.local, "request", None)
 	frappe.local.request = request
 	test.addCleanup(setattr, frappe.local, "request", saved)

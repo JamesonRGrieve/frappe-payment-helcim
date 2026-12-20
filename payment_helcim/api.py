@@ -23,6 +23,10 @@ if TYPE_CHECKING:
 		reference_docname: str
 		output: str | None
 
+	class RefundLogRow(Protocol):
+		name: str
+		output: str | None
+
 
 PAYABLE_STATUSES = ("Requested", "Initiated", "Partially Paid")
 SUCCESS_PAGE = "payment-success"
@@ -33,7 +37,7 @@ def payable_request(name: str) -> tuple[PaymentRequest, HelcimSettings]:
 	"""The submitted, unpaid Payment Request ``name`` and its Helcim Settings, or a 404/validation error."""
 	if not frappe.db.exists("Payment Request", name):
 		raise frappe.DoesNotExistError
-	request: PaymentRequest = cast("PaymentRequest", frappe.get_doc("Payment Request", name))
+	request: PaymentRequest = frappe.get_doc("Payment Request", name)
 	gateway = request.payment_gateway or ""
 	if request.docstatus != 1 or not gateway.startswith(GATEWAY_PREFIX):
 		frappe.throw(_("This payment request cannot be paid with Helcim."))
@@ -138,22 +142,27 @@ def refund(payment_request: str) -> dict[str, object]:
 	accounting reversal (a return Payment Entry) stays a deliberate manual step in ERPNext."""
 	frappe.only_for(("Accounts Manager", "System Manager"))
 	request = frappe.get_doc("Payment Request", payment_request)
-	log = frappe.get_all(
-		"Integration Request",
-		filters={
-			"reference_doctype": "Payment Request",
-			"reference_docname": request.name,
-			"integration_request_service": SERVICE_NAME,
-			"status": "Completed",
-		},
-		fields=["name", "output"],
-		order_by="creation desc",
-		limit=1,
+	log: list[RefundLogRow] = cast(
+		"list[RefundLogRow]",
+		frappe.get_all(
+			"Integration Request",
+			filters={
+				"reference_doctype": "Payment Request",
+				"reference_docname": request.name,
+				"integration_request_service": SERVICE_NAME,
+				"status": "Completed",
+			},
+			fields=["name", "output"],
+			order_by="creation desc",
+			limit=1,
+		),
 	)
 	transaction_id = json.loads(log[0].output or "{}").get("transaction_id") if log else None
 	if not transaction_id:
 		frappe.throw(_("No completed Helcim transaction found for {0}.").format(request.name))
-	controller = frappe.db.get_value("Payment Gateway", request.payment_gateway, "gateway_controller")
+	controller = cast(
+		"str", frappe.db.get_value("Payment Gateway", request.payment_gateway, "gateway_controller")
+	)
 	result = cast("HelcimSettings", frappe.get_doc("Helcim Settings", controller)).refund(
 		transaction_id, request.grand_total, frappe.local.request_ip or "127.0.0.1"
 	)
