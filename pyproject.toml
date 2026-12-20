@@ -2,7 +2,7 @@
 [project]
 name = "payment_helcim"
 authors = [
-    { name = "Zephyrex Technologies Limited", email = "jameson@zephyrex.ca" }
+    { name = "Zephyrex Technologies Limited", email = "info@zephyrex.ca" }
 ]
 description = "Helcim payment gateway for Frappe/ERPNext Payment Requests (invoices and the webshop)"
 requires-python = ">=3.14,<3.15"
