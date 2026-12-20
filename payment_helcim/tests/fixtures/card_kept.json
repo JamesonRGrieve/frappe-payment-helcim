@@ -1,0 +1,41 @@
+{
+ "description": "Helcim's record of a kept card, with its expiry.",
+ "source": "tools/helcim_api/getcustomercards.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/customers?customerCode=CST1000",
+   "request": null,
+   "response": [
+    {
+     "id": 76,
+     "customerCode": "CST10001"
+    },
+    {
+     "id": 77,
+     "customerCode": "CST1000",
+     "contactName": "Robin Buyer"
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/customers/77/cards?cardToken=27f2a0a5c2d0e3a1b6a8e9",
+   "request": null,
+   "response": [
+    {
+     "id": 8,
+     "cardToken": "another",
+     "cardF6L4": "4242424242",
+     "cardExpiry": "0228"
+    },
+    {
+     "id": 9,
+     "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+     "cardF6L4": "4242424242",
+     "cardExpiry": "0228"
+    }
+   ]
+  }
+ ]
+}

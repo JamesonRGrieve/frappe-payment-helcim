@@ -19,6 +19,7 @@ from payment_helcim import helcim_client
 
 if TYPE_CHECKING:
 	from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
+	from payment_helcim.cards import CardCharge, CardRequest
 	from payment_helcim.holds import HoldRequest
 
 GATEWAY_PREFIX = "Helcim-"
@@ -215,6 +216,30 @@ class HelcimSettings(Document):
 
 		self.validate_transaction_currency(currency)
 		return holds.capture(self, hold_reference, amount)
+
+	# The saved card contract every Zephyrex gateway implements; see payment_helcim.cards.
+	def get_card_url(self, **request: Unpack[CardRequest]) -> str:
+		from payment_helcim import cards
+
+		return cards.start(self, **request)
+
+	def charge_card(
+		self,
+		card_reference: str,
+		amount: helcim_client.Amount,
+		currency: str,
+		charge_reference: str,
+		description: str = "",
+	) -> CardCharge:
+		from payment_helcim import cards
+
+		self.validate_transaction_currency(currency)
+		return cards.charge(self, card_reference, amount, currency, charge_reference, description)
+
+	def forget_card(self, card_reference: str) -> None:
+		from payment_helcim import cards
+
+		cards.forget(self, card_reference)
 
 	def refund(
 		self, transaction_id: int | str, amount: helcim_client.Amount, ip_address: str

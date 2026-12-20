@@ -1,0 +1,95 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "description": "This API covers publicly accessible merchant actions",
+  "version": "2.2.0",
+  "title": "The Helcim API"
+ },
+ "servers": [
+  {
+   "url": "https://api.helcim.com/v2"
+  },
+  {
+   "url": "https://api.helcim.test/v2"
+  }
+ ],
+ "paths": {
+  "/customers/{customerId}/cards/{cardId}": {
+   "delete": {
+    "tags": [
+     "Customer"
+    ],
+    "summary": "Delete customer card",
+    "operationId": "delete-customer-card",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "customerId",
+      "schema": {
+       "type": "integer"
+      },
+      "required": true,
+      "description": "The ID of the customer"
+     },
+     {
+      "in": "path",
+      "name": "cardId",
+      "schema": {
+       "type": "integer"
+      },
+      "required": true,
+      "description": "The ID of the card"
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successfully deleted card"
+     },
+     "404": {
+      "description": "No card found"
+     },
+     "default": {
+      "description": "Failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedPaymentResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "ApiAccessAuth": []
+     }
+    ]
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "ApiAccessAuth": {
+    "description": "API Token with required permissions",
+    "type": "apiKey",
+    "in": "header",
+    "name": "api-token"
+   }
+  },
+  "schemas": {
+   "FailedPaymentResponse": {
+    "type": "object",
+    "properties": {
+     "errors": {
+      "type": "array",
+      "description": "List of errors",
+      "items": {
+       "type": "string",
+       "example": "An error occurred"
+      }
+     }
+    }
+   }
+  }
+ }
+}

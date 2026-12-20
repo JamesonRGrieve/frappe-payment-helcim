@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING, cast
 
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime
-from payment_helcim import helcim_client
+from payment_helcim import cards, helcim_client
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import GATEWAY_PREFIX, SERVICE_NAME
 
 if TYPE_CHECKING:
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
 PAYABLE_STATUSES = ("Requested", "Initiated", "Partially Paid")
 SUCCESS_PAGE = "payment-success"
 FAILED_PAGE = "payment-failed"
+# Per visitor address: the card page is not for testing stolen cards.
+CARD_SAVES_PER_HOUR = 20
 
 
 def payable_request(name: str) -> tuple[PaymentRequest, HelcimSettings]:
@@ -112,6 +115,8 @@ def webhook(gateway: str) -> dict[str, bool]:
 	if event.get("type") != "cardTransaction" or not event.get("id"):
 		return {"ok": True}
 	transaction_id = str(event["id"])
+	if cards.was_charged_here(transaction_id):
+		return {"ok": True}
 	logs: list[LogRow] = cast(
 		"list[LogRow]",
 		frappe.get_all(
@@ -192,3 +197,23 @@ def confirm_hold(request: str, checkout_token: str, event_message: str) -> dict[
 	from payment_helcim import holds
 
 	return holds.confirm(request, checkout_token, event_message, frappe.session.user)
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=CARD_SAVES_PER_HOUR, seconds=60 * 60)
+def start_card(request: str, key: str) -> dict[str, str | None]:
+	"""A HelcimPay.js token to save a card for the link ``request`` with its ``key``; null once the link has ended."""
+	token = None
+	try:
+		token = cards.session(request, key)
+	except helcim_client.HelcimError, OSError:
+		frappe.log_error(title="Helcim card session failed", message=frappe.get_traceback())
+		frappe.throw(_("Cards can't be saved right now. Please try again later."))
+	return {"checkout_token": token}
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=CARD_SAVES_PER_HOUR, seconds=60 * 60)
+def confirm_card(request: str, key: str, checkout_token: str, event_message: str) -> cards.SaveResult:
+	"""Check the window's SUCCESS answer and keep the card for whoever asked."""
+	return cards.confirm(request, key, checkout_token, event_message)

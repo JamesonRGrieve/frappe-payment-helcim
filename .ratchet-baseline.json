@@ -13,7 +13,7 @@
 	"doctype_test_gaps": 0,
 	"css_important": 0,
 	"css_raw_colours": 0,
-	"test_count": 59,
+	"test_count": 73,
 	"methods": {
 		"python_type_completeness": 2
 	}

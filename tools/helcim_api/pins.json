@@ -3,36 +3,66 @@
   "url": "https://devdocs.helcim.com/reference/checkout-init.md",
   "page_sha256": "3faa6c9acfd2c63321f1d4a665ae256b23eeedde1ac5a5f1c3b0e975d6afcb86",
   "definition_sha256": "0424b0674900995acf6efbc3e959e2ae93b7abdbb2510e8acae4c597ebdb26ba",
-  "checked": "2026-12-09"
+  "checked": "2026-12-20"
  },
  "capture": {
   "url": "https://devdocs.helcim.com/reference/capture.md",
   "page_sha256": "fbe4107d94e1dd78a86a96a25ed015372b70e5f0025ef1b0fd7256429a2f218b",
   "definition_sha256": "365c358127548917b2c72f4258c9ef38820de24e520f3e7081f1d4938ee70af0",
-  "checked": "2026-12-09"
+  "checked": "2026-12-20"
  },
  "reverse": {
   "url": "https://devdocs.helcim.com/reference/reverse.md",
   "page_sha256": "824d27f5972407e378fe3eb88959ba8cc8471999d9904a026425a4baa9ad40f1",
   "definition_sha256": "430c8472f4f421acf7315b236e81de7c1b09f8ca8ecc3632c504bb96d6e9088a",
-  "checked": "2026-12-09"
+  "checked": "2026-12-20"
  },
  "refund": {
   "url": "https://devdocs.helcim.com/reference/refund.md",
   "page_sha256": "d21dcdb3ba4b99317e3e11279140f3d3f90b012d183ab93c7fcdf813be65114c",
   "definition_sha256": "6f3ed271efa8782c3e1ded33e3cc0d34d51ea44ca3cf9a0b370f0e93cc303c01",
-  "checked": "2026-12-09"
+  "checked": "2026-12-20"
  },
  "getcardtransaction": {
   "url": "https://devdocs.helcim.com/reference/getcardtransaction.md",
   "page_sha256": "3532b89b2af3bc7820cde74247dc86e40f9b0062e1eefae3380a7cc604fff385",
   "definition_sha256": "00eb137eb543cf6ff129f7848c7c533ca64786436d4474b5db7fe3bf7ab2cfa1",
-  "checked": "2026-12-09"
+  "checked": "2026-12-20"
  },
  "connectiontest": {
   "url": "https://devdocs.helcim.com/reference/connectiontest.md",
   "page_sha256": "4fac3fbffdc59729108740c07dfe0b03da6179bc64461a1db9270282bec393f1",
   "definition_sha256": "487ec5fdeb5ff0107e401d0cce54e2d220ad8bf8069fd50a42334e62a86d4db5",
-  "checked": "2026-12-10"
+  "checked": "2026-12-20"
+ },
+ "purchase": {
+  "url": "https://devdocs.helcim.com/reference/purchase.md",
+  "page_sha256": "9d9d812f0f9f6075ecc4f14fd7a5a7c237462f17b791300a731e84513e890451",
+  "definition_sha256": "9eaee02ef000bdc4ad4013c410ae92e0a1fa80d8dffcdecb664dc89bcfec027e",
+  "checked": "2026-12-20"
+ },
+ "getcardtransactions": {
+  "url": "https://devdocs.helcim.com/reference/getcardtransactions.md",
+  "page_sha256": "d9ef5a95ba265b2c79da455a33f3e78b3e231c72654503a79f6dc86f3d7027ae",
+  "definition_sha256": "540d382647ae599f9931fa317ec2719211d11b2d5c79a39595a25ccfd789e815",
+  "checked": "2026-12-20"
+ },
+ "getcustomers": {
+  "url": "https://devdocs.helcim.com/reference/getcustomers.md",
+  "page_sha256": "a64a3098bc8d1ecc889451c81222f85c6e578cbdf6af25e263c96ba732e821cf",
+  "definition_sha256": "7dc980b9f01a92a5c333f6742f56eec0e7b19f475d10d5b633bb3bfa709e18fc",
+  "checked": "2026-12-20"
+ },
+ "getcustomercards": {
+  "url": "https://devdocs.helcim.com/reference/getcustomercards.md",
+  "page_sha256": "5557ec472cb6dd3294c4e5ff5763d6697f4c0c80ce4e1d76972520d59d57a185",
+  "definition_sha256": "8e54999e718df0c84a8a88866da2a09569d303e3a2a49860e1f863cd484caa29",
+  "checked": "2026-12-20"
+ },
+ "deletecustomercard": {
+  "url": "https://devdocs.helcim.com/reference/deletecustomercard.md",
+  "page_sha256": "64db5bf5bc685df9120f459611488f92f7764bedc6bcacc2908d95637ed94466",
+  "definition_sha256": "5596ae06725549e24f9c12d70c14b6abc284d927cbe3809f8c76814d1285b9de",
+  "checked": "2026-12-20"
  }
 }

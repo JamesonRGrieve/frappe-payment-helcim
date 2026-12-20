@@ -1,0 +1,41 @@
+{
+ "description": "A saved card declined, as an error.",
+ "source": "tools/helcim_api/purchase.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/card-transactions?invoiceNumber=charge-1",
+   "request": null,
+   "response": []
+  },
+  {
+   "method": "POST",
+   "path": "/payment/purchase",
+   "request": {
+    "ipAddress": "127.0.0.1",
+    "currency": "CAD",
+    "amount": 42.0,
+    "customerCode": "CST1000",
+    "invoice": {
+     "invoiceNumber": "charge-1",
+     "lineItems": [
+      {
+       "description": "December dues",
+       "quantity": 1,
+       "price": 42.0
+      }
+     ]
+    },
+    "cardData": {
+     "cardToken": "27f2a0a5c2d0e3a1b6a8e9"
+    }
+   },
+   "response": {
+    "errors": [
+     "Transaction Declined: DECLINED"
+    ]
+   },
+   "status": 400
+  }
+ ]
+}

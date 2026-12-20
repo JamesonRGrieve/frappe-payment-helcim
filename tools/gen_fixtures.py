@@ -142,6 +142,133 @@ write(
 		}
 	],
 )
+
+
+# Saved cards: a card kept, charged under its own invoice number, and deleted.
+CUSTOMER, CARD_TOKEN, CHARGE = "CST1000", "27f2a0a5c2d0e3a1b6a8e9", "charge-1"
+
+
+def get(path: str, response: object) -> Json:
+	return {"method": "GET", "path": path, "request": None, "response": response}
+
+
+def failed(exchange: Json, status: int, message: str) -> Json:
+	return {**exchange, "status": status, "response": {"errors": [message]}}
+
+
+def found_charges(*transactions: Json) -> Json:
+	return get(f"/card-transactions?invoiceNumber={CHARGE}", list(transactions))
+
+
+def charged(transaction_id: int, status: str) -> Json:
+	return {**transaction(transaction_id, "purchase", 42.0, "CAD", status), "invoiceNumber": CHARGE}
+
+
+def charge(response: Json) -> Json:
+	return {
+		"method": "POST",
+		"path": "/payment/purchase",
+		"request": {
+			"ipAddress": SERVER_IP,
+			"currency": "CAD",
+			"amount": 42.0,
+			"customerCode": CUSTOMER,
+			"invoice": {
+				"invoiceNumber": CHARGE,
+				"lineItems": [{"description": "December dues", "quantity": 1, "price": 42.0}],
+			},
+			"cardData": {"cardToken": CARD_TOKEN},
+		},
+		"response": response,
+	}
+
+
+CUSTOMERS = get(
+	f"/customers?customerCode={CUSTOMER}",
+	[
+		{"id": 76, "customerCode": "CST10001"},
+		{"id": 77, "customerCode": CUSTOMER, "contactName": "Robin Buyer"},
+	],
+)
+CARDS_PATH = f"/customers/77/cards?cardToken={CARD_TOKEN}"
+KEPT_CARD: Json = {"id": 9, "cardToken": CARD_TOKEN, "cardF6L4": "4242424242", "cardExpiry": "0228"}
+write(
+	"card_session",
+	"A HelcimPay.js session that keeps a card without charging it.",
+	"checkout-init",
+	[
+		{
+			"method": "POST",
+			"path": "/helcim-pay/initialize",
+			"request": {
+				"paymentType": "verify",
+				"amount": 0,
+				"currency": "CAD",
+				"customerRequest": {"contactName": "Robin Buyer"},
+			},
+			"response": {"checkoutToken": "checkout-token-card", "secretToken": "secret-token-card"},
+		}
+	],
+)
+write(
+	"card_kept",
+	"Helcim's record of a kept card, with its expiry.",
+	"getcustomercards",
+	[CUSTOMERS, get(CARDS_PATH, [{**KEPT_CARD, "id": 8, "cardToken": "another"}, KEPT_CARD])],
+)
+write("card_gone", "A card Helcim no longer keeps.", "getcustomercards", [CUSTOMERS, get(CARDS_PATH, [])])
+write(
+	"card_deleted",
+	"A kept card deleted.",
+	"deletecustomercard",
+	[
+		CUSTOMERS,
+		get(CARDS_PATH, [KEPT_CARD]),
+		{
+			"method": "DELETE",
+			"path": "/customers/77/cards/9",
+			"request": None,
+			"status": 204,
+			"response": None,
+		},
+	],
+)
+write(
+	"card_charged",
+	"A saved card charged: nothing under its invoice number yet, so it is charged.",
+	"purchase",
+	[found_charges(), charge(charged(501, "APPROVED"))],
+)
+write(
+	"card_charged_before",
+	"Helcim already took this charge, after a try it declined.",
+	"getcardtransactions",
+	[found_charges(charged(500, "DECLINED"), charged(501, "APPROVED"))],
+)
+write(
+	"card_declined",
+	"A saved card declined, as a transaction.",
+	"purchase",
+	[found_charges(), charge(charged(502, "DECLINED"))],
+)
+write(
+	"card_declined_error",
+	"A saved card declined, as an error.",
+	"purchase",
+	[found_charges(), failed(charge({}), 400, "Transaction Declined: DECLINED")],
+)
+write(
+	"card_unsettled",
+	"Helcim fails without saying whether the card was charged.",
+	"purchase",
+	[found_charges(), failed(charge({}), 500, "Internal error")],
+)
+write(
+	"card_charge_refused",
+	"Helcim won't take the request itself.",
+	"purchase",
+	[found_charges(), failed(charge({}), 400, "Invalid currency")],
+)
 write(
 	"connection_test",
 	"Helcim answers the Settings' connection test (the definition's own 200 example).",

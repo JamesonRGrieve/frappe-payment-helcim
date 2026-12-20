@@ -1,0 +1,69 @@
+{% extends "templates/web.html" %}
+{# SPDX-License-Identifier: AGPL-3.0-or-later #}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block page_content %}
+<main class="helcim-card" style="max-width:32rem;margin:2rem auto">
+	<h1 style="font-size:1.5rem">{{ title }}</h1>
+	{% if description %}<p>{{ description }}</p>{% endif %}
+	{% if waiting %}
+	<p>{{ _("Your card is saved with Helcim. Nothing is charged now.") }}</p>
+	<p id="card-status" role="status" aria-live="polite" style="min-height:1.5rem"></p>
+	<button id="card-button" type="button" class="btn btn-primary">{{ _("Save card") }}</button>
+	{% else %}
+	<p>{{ _("This link has already been used.") }} <a href="{{ return_url | e }}">{{ _("Back") }}</a></p>
+	{% endif %}
+</main>
+{% if waiting %}
+<script src="{{ pay_js_url }}"></script>
+<script>
+(() => {
+	const statusEl = document.getElementById("card-status");
+	const button = document.getElementById("card-button");
+	const request = {{ request | tojson }};
+	const key = {{ key | tojson }};
+	const say = (message) => { statusEl.textContent = message; };
+	let checkoutToken = null;
+
+	window.addEventListener("message", (event) => {
+		if (!checkoutToken || !event.data || event.data.eventName !== "helcim-pay-js-" + checkoutToken) return;
+		if (event.data.eventStatus === "SUCCESS") {
+			say({{ _("Confirming…") | tojson }});
+			frappe.call({
+				method: "payment_helcim.api.confirm_card",
+				args: { request, key, checkout_token: checkoutToken,
+						event_message: typeof event.data.eventMessage === "string"
+							? event.data.eventMessage : JSON.stringify(event.data.eventMessage) },
+				freeze: true,
+				callback: (r) => {
+					if (r.message.ok) window.location.assign(r.message.return_url);
+					else { say(r.message.error); button.disabled = false; }
+				},
+			});
+		} else if (event.data.eventStatus === "ABORTED") {
+			say({{ _("Your card wasn't saved. Check it, or try another.") | tojson }});
+			button.disabled = false;
+		} else if (event.data.eventStatus === "HIDE") {
+			button.disabled = false;
+		}
+	});
+
+	button.addEventListener("click", () => {
+		button.disabled = true;
+		frappe.call({
+			method: "payment_helcim.api.start_card",
+			args: { request, key },
+			callback: (r) => {
+				checkoutToken = r.message.checkout_token;
+				if (!checkoutToken) { say({{ _("This link has ended. Please ask for a new one.") | tojson }}); return; }
+				say("");
+				window.appendHelcimPayIframe(checkoutToken);
+			},
+			error: () => { button.disabled = false; },
+		});
+	});
+})();
+</script>
+{% endif %}
+{% endblock %}

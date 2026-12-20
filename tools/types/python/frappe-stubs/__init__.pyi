@@ -180,16 +180,17 @@ def redirect(url: str) -> None: ...
 def redirect_to_message(title: str, html: str, http_status_code: int | None = ..., context: dict[str, object] | None = ..., indicator_color: str | None = ...) -> str | None: ...
 def build_match_conditions(doctype: str, as_condition: bool = ...) -> str | list[str]: ...
 # __init__.py:1362 and 1385. pluck="name" gives names, another pluck that field's values, as_list tuples, otherwise
-# frappe._dict rows.
+# frappe._dict rows. The second positional argument is `fields` (DatabaseQuery.execute), which Frappe swaps with the
+# filters when it's given filters there: so filters by position beside `fields=` raise TypeError, as here.
 @overload
 def get_all(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: Literal["name"],
 	as_list: Literal[False] = ...,
 	run: Literal[True] = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -220,12 +221,12 @@ def get_all(
 @overload
 def get_all(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: str,
 	as_list: Literal[False] = ...,
 	run: Literal[True] = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -256,12 +257,12 @@ def get_all(
 @overload
 def get_all(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: None = ...,
 	as_list: Literal[True],
 	run: Literal[True] = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -292,12 +293,12 @@ def get_all(
 @overload
 def get_all(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: None = ...,
 	as_list: Literal[False] = ...,
 	run: Literal[True] = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -328,12 +329,12 @@ def get_all(
 @overload
 def get_all(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: str | None = ...,
 	as_list: bool = ...,
 	run: bool = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -364,12 +365,12 @@ def get_all(
 @overload
 def get_list(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: Literal["name"],
 	as_list: Literal[False] = ...,
 	run: Literal[True] = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -400,12 +401,12 @@ def get_list(
 @overload
 def get_list(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: str,
 	as_list: Literal[False] = ...,
 	run: Literal[True] = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -436,12 +437,12 @@ def get_list(
 @overload
 def get_list(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: None = ...,
 	as_list: Literal[True],
 	run: Literal[True] = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -472,12 +473,12 @@ def get_list(
 @overload
 def get_list(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: None = ...,
 	as_list: Literal[False] = ...,
 	run: Literal[True] = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,
@@ -508,12 +509,12 @@ def get_list(
 @overload
 def get_list(
 	doctype: str,
-	filters: Filters = ...,
+	fields: _Fields | Filters = ...,
 	*,
 	pluck: str | None = ...,
 	as_list: bool = ...,
 	run: bool = ...,
-	fields: _Fields = ...,
+	filters: Filters = ...,
 	or_filters: Filters = ...,
 	group_by: str | None = ...,
 	order_by: str | None = ...,

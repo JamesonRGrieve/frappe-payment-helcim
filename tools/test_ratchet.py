@@ -744,6 +744,43 @@ class Methods(unittest.TestCase):
 		self.assertEqual(ratchet.completeness_listing(empty), [])
 
 
+class UnreadableHooks(unittest.TestCase):
+	"""A function a hook names must not annotate with a name that exists only for the type checker."""
+
+	HOOKS = 'doc_events: dict[str, object] = {"Lead": {"after_insert": "app.leads.added"}}\n'
+	MODULE = (
+		"from typing import TYPE_CHECKING\n\nimport frappe\n\n"
+		"if TYPE_CHECKING:\n\tfrom app.types import Lead\n\n\tclass Row:\n\t\tpass\n\n"
+		"def added(doc: Lead, method: str | None = None) -> None:\n\tpass\n\n"
+		"def helper(doc: Lead) -> Row:\n\treturn doc.row\n"
+	)
+
+	def unreadable(self, text: str, path: str = "app/leads.py") -> list[str]:
+		return ratchet.unreadable_hooks(path, text, ratchet.hook_names(self.HOOKS))
+
+	def test_only_a_function_a_hook_names_counts(self) -> None:
+		self.assertEqual(self.unreadable(self.MODULE), ["app/leads.py:11: added uses Lead"])
+		self.assertEqual(self.unreadable(self.MODULE, "app/other.py"), [])
+
+	def test_a_readable_signature_passes(self) -> None:
+		self.assertEqual(self.unreadable("from __future__ import annotations\n" + self.MODULE), [])
+		self.assertEqual(self.unreadable(self.MODULE.replace("doc: Lead, method", 'doc: "Lead", method')), [])
+		self.assertEqual(self.unreadable(self.MODULE.replace("if TYPE_CHECKING", "if True")), [])
+
+	def test_the_scan_names_the_function_and_fails(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			app = Path(folder) / "app"
+			app.mkdir()
+			(app / "hooks.py").write_text(self.HOOKS)
+			(app / "leads.py").write_text(self.MODULE)
+			subprocess.run(["git", "-C", folder, "init", "-q"], check=True)
+			subprocess.run(["git", "-C", folder, "add", "app/hooks.py", "app/leads.py"], check=True)
+			with redirect_stdout(io.StringIO()) as output:
+				code = ratchet.main(["scan", folder, str(Path(folder) / "scan.json")])
+			self.assertEqual(code, ratchet.EXIT_TOOL)
+			self.assertIn("app/leads.py:11: added uses Lead", output.getvalue())
+
+
 class DefinedTests(unittest.TestCase):
 	"""The tests a module defines: upstream health's module-level
 	test_appointment_reschedule(self, appointment) is a helper, never a TEST_NOT_RUN (FDM, 2026-12-16)."""

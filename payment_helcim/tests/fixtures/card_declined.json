@@ -1,0 +1,55 @@
+{
+ "description": "A saved card declined, as a transaction.",
+ "source": "tools/helcim_api/purchase.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/card-transactions?invoiceNumber=charge-1",
+   "request": null,
+   "response": []
+  },
+  {
+   "method": "POST",
+   "path": "/payment/purchase",
+   "request": {
+    "ipAddress": "127.0.0.1",
+    "currency": "CAD",
+    "amount": 42.0,
+    "customerCode": "CST1000",
+    "invoice": {
+     "invoiceNumber": "charge-1",
+     "lineItems": [
+      {
+       "description": "December dues",
+       "quantity": 1,
+       "price": 42.0
+      }
+     ]
+    },
+    "cardData": {
+     "cardToken": "27f2a0a5c2d0e3a1b6a8e9"
+    }
+   },
+   "response": {
+    "transactionId": 502,
+    "cardBatchId": 3101,
+    "dateCreated": "2026-12-09 12:00:00",
+    "status": "DECLINED",
+    "user": "Helcim System",
+    "type": "purchase",
+    "amount": 42.0,
+    "currency": "CAD",
+    "avsResponse": "X",
+    "cvvResponse": "M",
+    "cardType": "VI",
+    "approvalCode": "T5E3ST",
+    "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+    "cardNumber": "4242424242",
+    "cardHolderName": "Test Buyer",
+    "customerCode": "CST1000",
+    "invoiceNumber": "charge-1",
+    "warning": ""
+   }
+  }
+ ]
+}

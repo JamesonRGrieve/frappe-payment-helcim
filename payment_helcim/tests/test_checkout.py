@@ -12,7 +12,7 @@ from unittest import mock
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import fmt_money
-from payment_helcim import api, helcim_client
+from payment_helcim import api, cards, helcim_client
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import SESSION_CACHE_PREFIX
 from payment_helcim.templates.pages import helcim_checkout as checkout_page
 from payment_helcim.tests import helpers
@@ -285,6 +285,12 @@ class TestCheckout(ERPNextTestSuite):
 		self.assertEqual(self.status(), "Paid")
 		self.assertEqual(self.webhook({"type": "cardTransaction", "id": "20163190"}), {"ok": True})
 		self.assertEqual(self.paid_to(), [(BANK, 30)])
+
+	def test_the_webhook_knows_a_saved_cards_charge(self) -> None:
+		cards.keep_charge("28888888", "charge-1")
+		with mock.patch.object(frappe, "log_error") as logged:
+			self.assertEqual(self.webhook({"type": "cardTransaction", "id": "28888888"}), {"ok": True})
+		logged.assert_not_called()
 
 	def test_the_webhook_logs_a_transaction_no_checkout_confirmed(self) -> None:
 		# An id no other test records: confirm_payment commits, so other tests' attempts outlive their rollback.

@@ -96,7 +96,7 @@ KNOWN_UPSTREAM_FAILURES=()
 # app itself before devtools holds its files. Lint fetches it over https and runs `sync_app check` on the checkout:
 # any file that differs from the reference outside this knob block fails the gate (REFERENCE_DRIFT, rc 2). The fix is
 # `python3 -m devtools.sync_app sync <checkout>` at that commit, never a hand edit.
-DEVTOOLS_REF=53981befd3f26eaf0752a85b8f3b3185a63691e8
+DEVTOOLS_REF=0432483bb3780c4d0d363954bd79ae37aaaeba4e
 # --------------------------------------------------------------------------------------------------------------------
 BENCH_DIR=/home/frappe/frappe-bench
 DB_ROOT_PASSWORD=ci-root

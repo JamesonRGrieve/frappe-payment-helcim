@@ -962,6 +962,62 @@ def owned_text(path: str, text: str, fork: Fork) -> str:
 	return "\n".join(line for number, line in enumerate(text.splitlines(), 1) if number in owned)
 
 
+def type_checking_names(tree: ast.Module) -> set[str]:
+	"""The names a module binds only under `if TYPE_CHECKING:`, so they don't exist when the app runs."""
+	names: set[str] = set()
+	for block in tree.body:
+		if isinstance(block, ast.If) and ast.unparse(block.test) in {"TYPE_CHECKING", "typing.TYPE_CHECKING"}:
+			for node in block.body:
+				if isinstance(node, ast.Import | ast.ImportFrom):
+					names |= {(alias.asname or alias.name).split(".")[0] for alias in node.names}
+				elif isinstance(node, ast.ClassDef):
+					names.add(node.name)
+	return names
+
+
+def hook_names(text: str) -> set[str]:
+	"""Every dotted path a hooks.py names."""
+	return {
+		node.value
+		for node in ast.walk(ast.parse(text))
+		if isinstance(node, ast.Constant) and isinstance(node.value, str) and "." in node.value
+	}
+
+
+def unreadable_hooks(path: str, text: str, hooks: set[str]) -> list[str]:
+	"""The functions in this file that a hook names and whose signature can't be read when the app runs. Frappe calls
+	inspect.signature on a document event's handler, which looks its annotations up; a name imported only under
+	TYPE_CHECKING raises NameError there, so saving the document fails (Frappe Inventory, 2026-12-20)."""
+	module = path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+	if not any(hook.startswith(f"{module}.") for hook in hooks):
+		return []
+	tree = ast.parse(text)
+	if any(isinstance(node, ast.ImportFrom) and node.module == "__future__" for node in tree.body):
+		return []
+	missing = type_checking_names(tree)
+	found: list[str] = []
+	for node in tree.body:
+		if not isinstance(node, ast.FunctionDef) or f"{module}.{node.name}" not in hooks:
+			continue
+		arguments = [
+			*node.args.posonlyargs,
+			*node.args.args,
+			*node.args.kwonlyargs,
+			node.args.vararg,
+			node.args.kwarg,
+		]
+		annotations = [node.returns, *(argument.annotation for argument in arguments if argument)]
+		used = {
+			name.id
+			for annotation in annotations
+			if annotation
+			for name in ast.walk(annotation)
+			if isinstance(name, ast.Name)
+		}
+		found.extend(f"{path}:{node.lineno}: {node.name} uses {name}" for name in sorted(used & missing))
+	return found
+
+
 # Built output, installed packages and vendored third-party code (unmodified copies, e.g. public/js/vendor/) are
 # not the app's source: the scans, tsc, type-coverage and Biome all skip them.
 UNSCANNED = ("/public/dist/", "/node_modules/", "/vendor/")
@@ -995,6 +1051,18 @@ def scan(root: Path, out: Path, fork: Fork | None = None) -> int:
 				text = owned_text(path, text, fork)
 			for key, value in scan_text(path, text).items():
 				totals[key] += value
+	modules = [path for path in paths if path.endswith(".py") and (root / path).is_file()]
+	sources = {path: (root / path).read_text(encoding="utf-8", errors="replace") for path in modules}
+	hooks = {
+		name for path, text in sources.items() if Path(path).name == "hooks.py" for name in hook_names(text)
+	}
+	unreadable = [line for path, text in sources.items() for line in unreadable_hooks(path, text, hooks)]
+	if unreadable:
+		raise ToolFailed(
+			"scan: a hook's annotations name an import that exists only under TYPE_CHECKING, so Frappe fails to read"
+			" its signature; add `from __future__ import annotations` or quote the annotation:\n"
+			+ "\n".join(unreadable)
+		)
 	gaps = doctype_test_gaps(paths, None if fork is None else fork.added())
 	counts = {**totals, "python_explicit_any": explicit_any, "doctype_test_gaps": gaps, "files": len(paths)}
 	out.write_text(json.dumps(counts) + "\n")

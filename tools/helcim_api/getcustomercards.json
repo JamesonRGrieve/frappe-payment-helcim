@@ -1,0 +1,148 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "description": "This API covers publicly accessible merchant actions",
+  "version": "2.2.0",
+  "title": "The Helcim API"
+ },
+ "servers": [
+  {
+   "url": "https://api.helcim.com/v2"
+  },
+  {
+   "url": "https://api.helcim.test/v2"
+  }
+ ],
+ "paths": {
+  "/customers/{customerId}/cards": {
+   "get": {
+    "tags": [
+     "Customer"
+    ],
+    "summary": "Get customer cards",
+    "operationId": "get-customer-cards",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "customerId",
+      "schema": {
+       "type": "integer"
+      },
+      "required": true,
+      "description": "The Id of the customer"
+     },
+     {
+      "in": "query",
+      "name": "cardToken",
+      "description": "The card token.",
+      "example": "907af81acc0224e0134949",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/CardResponse"
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedPaymentResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "ApiAccessAuth": []
+     }
+    ]
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "ApiAccessAuth": {
+    "description": "API Token with required permissions",
+    "type": "apiKey",
+    "in": "header",
+    "name": "api-token"
+   }
+  },
+  "schemas": {
+   "FailedPaymentResponse": {
+    "type": "object",
+    "properties": {
+     "errors": {
+      "type": "array",
+      "description": "List of errors",
+      "items": {
+       "type": "string",
+       "example": "An error occurred"
+      }
+     }
+    }
+   },
+   "CardResponse": {
+    "title": "Card",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer",
+      "example": 161462,
+      "description": "The id of the card."
+     },
+     "cardToken": {
+      "type": "string",
+      "example": "907af81acc0224e0134949",
+      "description": "The card token."
+     },
+     "dateCreated": {
+      "type": "string",
+      "example": "2025-01-30 13:35:36",
+      "description": "The date when the card is created."
+     },
+     "dateUpdated": {
+      "type": "string",
+      "example": "2025-01-30 13:35:36",
+      "description": "The date when the card last got updated."
+     },
+     "cardHolderName": {
+      "type": "string",
+      "example": "John Smith",
+      "description": "The cardholder name."
+     },
+     "cardF6L4": {
+      "type": "string",
+      "example": "5454545454",
+      "description": "The first-six and last-four card numbers."
+     },
+     "cardExpiry": {
+      "type": "string",
+      "example": "1257",
+      "description": "The card expiry date, in MMYY format (total of 4 digits without spaces or slashes)."
+     },
+     "cardCVV": {
+      "type": "string",
+      "example": "100",
+      "description": "The card CVV (3-4 digits on back of credit card)."
+     }
+    }
+   }
+  }
+ }
+}

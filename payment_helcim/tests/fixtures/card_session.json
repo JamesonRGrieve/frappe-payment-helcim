@@ -1,0 +1,22 @@
+{
+ "description": "A HelcimPay.js session that keeps a card without charging it.",
+ "source": "tools/helcim_api/checkout-init.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/helcim-pay/initialize",
+   "request": {
+    "paymentType": "verify",
+    "amount": 0,
+    "currency": "CAD",
+    "customerRequest": {
+     "contactName": "Robin Buyer"
+    }
+   },
+   "response": {
+    "checkoutToken": "checkout-token-card",
+    "secretToken": "secret-token-card"
+   }
+  }
+ ]
+}

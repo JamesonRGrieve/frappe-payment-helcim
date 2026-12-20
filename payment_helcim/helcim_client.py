@@ -8,8 +8,10 @@ import hashlib
 import hmac
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Protocol, Required, TypedDict, cast
+from urllib.parse import urlencode
 
 import requests
 
@@ -20,6 +22,9 @@ IDEMPOTENCY_KEY_LENGTH = 32  # Helcim accepts 25-36 characters
 APPROVED = "APPROVED"
 PURCHASE = "purchase"
 PREAUTH = "preauth"
+VERIFY = "verify"
+DECLINED = "DECLINED"
+CONFLICT, TOO_MANY_REQUESTS, SERVER_ERROR = 409, 429, 500
 # frappe-auction holds: Helcim captures a preauthorisation within 7 days of it; a day is left for settling.
 HOLD_DAYS = 6
 
@@ -37,14 +42,48 @@ class Transaction(TypedDict, total=False):
 	status: str
 	amount: str | float | int
 	currency: str
+	cardToken: str
+	cardNumber: str
+	cardType: str
+	customerCode: str
+
+
+@dataclass(frozen=True)
+class CustomerCard:
+	"""A card Helcim keeps for a customer: their record ids, and the expiry as MMYY."""
+
+	customer_id: int
+	card_id: int
+	expiry: str
 
 
 class HelcimError(Exception):
 	"""A Helcim API call failed; ``detail`` is Helcim's error payload (safe to log, never shown to buyers)."""
 
-	def __init__(self, message: str, detail: object = None) -> None:
+	def __init__(self, message: str, detail: object = None, status: int = 0) -> None:
 		super().__init__(message)
 		self.detail = detail
+		self.status = status
+
+	@property
+	def reason(self) -> str:
+		"""Helcim's ``errors`` as text: it sends a string, a list or an object."""
+		errors = cast("Json", self.detail).get("errors") if isinstance(self.detail, dict) else None
+		if isinstance(errors, dict):
+			errors = list(cast("Json", errors).values())
+		if isinstance(errors, list):
+			return ", ".join(str(error) for error in cast("list[object]", errors))
+		return str(errors or "")
+
+	@property
+	def is_refused_card(self) -> bool:
+		"""The card was refused, so nothing was taken."""
+		return DECLINED in self.reason.upper()
+
+	@property
+	def is_unsettled(self) -> bool:
+		"""Helcim failed, was too busy, or has the same request in hand: it may or may not have been carried out."""
+		return self.status in (CONFLICT, TOO_MANY_REQUESTS) or self.status >= SERVER_ERROR
 
 
 def money(amount: Amount) -> float:
@@ -62,6 +101,37 @@ def idempotency_key(*parts: object) -> str:
 
 def initialize_body(amount: Amount, currency: str, payment_type: str = PURCHASE) -> Json:
 	return {"paymentType": payment_type, "amount": money(amount), "currency": currency.upper()}
+
+
+def verify_body(currency: str, name: str) -> Json:
+	"""A HelcimPay.js session that checks a card for 0.00 and keeps it under a new customer."""
+	return {
+		"paymentType": VERIFY,
+		"amount": 0,
+		"currency": currency.upper(),
+		"customerRequest": {"contactName": name},
+	}
+
+
+def saved_card_body(
+	customer_code: str,
+	card_token: str,
+	amount: Amount,
+	currency: str,
+	charge_reference: str,
+	description: str,
+	ip_address: str,
+) -> Json:
+	"""A purchase on a saved card, on a new Helcim invoice numbered ``charge_reference`` so it can be found again."""
+	line: Json = {"description": description or charge_reference, "quantity": 1, "price": money(amount)}
+	return {
+		"ipAddress": ip_address,
+		"currency": currency.upper(),
+		"amount": money(amount),
+		"customerCode": customer_code,
+		"invoice": {"invoiceNumber": charge_reference, "lineItems": [line]},
+		"cardData": {"cardToken": card_token},
+	}
 
 
 def response_hash(data: Mapping[str, object], secret_token: str) -> str:
@@ -142,17 +212,32 @@ class Transport(Protocol):
 transport: Transport = requests.request
 
 
-def _request(
+def _send(
 	method: str, api_token: str, path: str, body: Json | None = None, idempotency: str | None = None
-) -> Json:
+) -> object:
 	headers = {"api-token": api_token, "accept": "application/json", "content-type": "application/json"}
 	if idempotency:
 		headers["idempotency-key"] = idempotency
 	response = transport(method, API_BASE + path, json=body, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
-	data: Json = cast("Json", response.json()) if response.content else {}
-	if response.status_code >= 400 or data.get("errors"):
-		raise HelcimError(f"Helcim {path} failed with HTTP {response.status_code}", data)
+	data: object = response.json() if response.content else {}
+	if response.status_code >= 400 or (isinstance(data, dict) and cast("Json", data).get("errors")):
+		raise HelcimError(
+			f"Helcim {path} failed with HTTP {response.status_code}", data, response.status_code
+		)
 	return data
+
+
+def _request(
+	method: str, api_token: str, path: str, body: Json | None = None, idempotency: str | None = None
+) -> Json:
+	return cast("Json", _send(method, api_token, path, body, idempotency))
+
+
+def _list(api_token: str, path: str, **query: str) -> list[Json]:
+	"""The objects a listing answers with."""
+	found = _send("GET", api_token, f"{path}?{urlencode(query)}")
+	items = cast("list[object]", found) if isinstance(found, list) else []
+	return [cast("Json", item) for item in items if isinstance(item, dict)]
 
 
 def initialize(api_token: str, amount: Amount, currency: str, payment_type: str = PURCHASE) -> Json:
@@ -199,3 +284,39 @@ def refund(api_token: str, transaction_id: int | str, amount: Amount, ip_address
 		refund_body(transaction_id, amount, ip_address),
 		idempotency=idempotency_key("refund", transaction_id, amount),
 	)
+
+
+def initialize_card(api_token: str, currency: str, name: str) -> Json:
+	"""Start a HelcimPay.js session that keeps a card → {"checkoutToken", "secretToken"}."""
+	return _request("POST", api_token, "/helcim-pay/initialize", verify_body(currency, name))
+
+
+def purchase(api_token: str, body: Json, charge_reference: str) -> Json:
+	key = idempotency_key("saved card", charge_reference)
+	return _request("POST", api_token, "/payment/purchase", body, idempotency=key)
+
+
+def purchase_for_invoice(api_token: str, invoice_number: str) -> Json | None:
+	"""The purchase on this invoice, an approved one before a declined one; None when there is none."""
+	found = [
+		item
+		for item in _list(api_token, "/card-transactions", invoiceNumber=invoice_number)
+		if item.get("type") == PURCHASE and item.get("invoiceNumber") == invoice_number
+	]
+	return next((item for item in found if item.get("status") == APPROVED), found[0] if found else None)
+
+
+def customer_card(api_token: str, customer_code: str, card_token: str) -> CustomerCard | None:
+	"""The card with this token on this customer; None when Helcim no longer keeps it."""
+	for customer in _list(api_token, "/customers", customerCode=customer_code):
+		if customer.get("customerCode") != customer_code:
+			continue
+		customer_id = cast("int", customer["id"])
+		for card in _list(api_token, f"/customers/{customer_id}/cards", cardToken=card_token):
+			if card.get("cardToken") == card_token:
+				return CustomerCard(customer_id, cast("int", card["id"]), str(card.get("cardExpiry") or ""))
+	return None
+
+
+def delete_card(api_token: str, card: CustomerCard) -> None:
+	_request("DELETE", api_token, f"/customers/{card.customer_id}/cards/{card.card_id}")

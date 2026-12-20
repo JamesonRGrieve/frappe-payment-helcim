@@ -34,7 +34,19 @@ DEFINITIONS = Path(__file__).resolve().parent / "helcim_api"
 PINS = DEFINITIONS / "pins.json"
 REFERENCE = "https://devdocs.helcim.com/reference/{page}.md"
 # The operations helcim_client calls, by reference page.
-PAGES = ("checkout-init", "capture", "reverse", "refund", "getcardtransaction", "connectiontest")
+PAGES = (
+	"checkout-init",
+	"capture",
+	"reverse",
+	"refund",
+	"getcardtransaction",
+	"connectiontest",
+	"purchase",
+	"getcardtransactions",
+	"getcustomers",
+	"getcustomercards",
+	"deletecustomercard",
+)
 JSON_BLOCK = re.compile(r"```json\n(.*?)\n```", re.S)
 FETCH_TIMEOUT_SECONDS = 60
 # devdocs.helcim.com answers a request with no browser-like user agent with 403.
@@ -102,13 +114,19 @@ def definitions() -> tuple[list[ApiSpec], list[str]]:
 
 
 def check_exchange(specs: list[ApiSpec], where: str, exchange: dict[str, object]) -> list[str]:
-	method, path = cast("str", exchange["method"]), cast("str", exchange["path"])
+	method, address = cast("str", exchange["method"]), urllib.parse.urlsplit(cast("str", exchange["path"]))
+	path = address.path
 	status = cast("int", exchange.get("status", 200))
 	spec = next((s for s in specs if s.operation(method, path) is not None), None)
 	if spec is None:
 		return [f"{where}: {method} {path} is not a Helcim operation"]
 	validator = OpenApiValidator(spec.schemas, spec.ref_prefix, complete_objects=False)
-	errors: list[str] = []
+	parameters = spec.query_parameters(method, path)
+	errors = [
+		f"{where}: {name} is not a parameter of {method} {path}"
+		for name, _value in urllib.parse.parse_qsl(address.query)
+		if name not in parameters
+	]
 	request, schema = exchange.get("request"), spec.request_schema(method, path)
 	if request is None and schema is not None:
 		errors.append(f"{where}: {method} {path} takes a JSON body")
@@ -118,7 +136,9 @@ def check_exchange(specs: list[ApiSpec], where: str, exchange: dict[str, object]
 		request_schema: Schema = cast("Schema", schema)
 		errors += [f"{where} request: {e}" for e in validator.validate(request, request_schema)]
 	response_schema = spec.response_schema(method, path, status)
-	if response_schema is None:
+	if status == HTTPStatus.NO_CONTENT and exchange["response"] is None:
+		pass
+	elif response_schema is None:
 		errors.append(f"{where}: {method} {path} documents no JSON response for {status}")
 	else:
 		found = validator.validate(exchange["response"], response_schema)

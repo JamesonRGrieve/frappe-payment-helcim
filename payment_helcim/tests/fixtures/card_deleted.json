@@ -1,0 +1,42 @@
+{
+ "description": "A kept card deleted.",
+ "source": "tools/helcim_api/deletecustomercard.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/customers?customerCode=CST1000",
+   "request": null,
+   "response": [
+    {
+     "id": 76,
+     "customerCode": "CST10001"
+    },
+    {
+     "id": 77,
+     "customerCode": "CST1000",
+     "contactName": "Robin Buyer"
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/customers/77/cards?cardToken=27f2a0a5c2d0e3a1b6a8e9",
+   "request": null,
+   "response": [
+    {
+     "id": 9,
+     "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+     "cardF6L4": "4242424242",
+     "cardExpiry": "0228"
+    }
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/customers/77/cards/9",
+   "request": null,
+   "status": 204,
+   "response": null
+  }
+ ]
+}

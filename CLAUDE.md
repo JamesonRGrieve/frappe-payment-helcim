@@ -32,6 +32,23 @@ duplicated thinly rather than extracted into a third repo.
    `release_hold` → `POST /v2/payment/reverse` `{cardTransactionId, ipAddress}`. Both carry an idempotency key.
    Helcim captures a preauth within 7 days; `HOLD_DAYS` is 6.
 
+## Saved cards
+
+The contract every Zephyrex gateway implements (`payment_helcim/cards.py`; App Map, Zephyrex SOP page 37680):
+
+1. `get_card_url(**request)` records an Integration Request (service `Helcim Card`) and returns
+   `/helcim_card?request=<IR>&key=<secret>`. Guests may use it: the key is the permission, a link lasts 7 days and
+   ends after 10 opened windows. `api.start_card` → HelcimPay.js initialize with `paymentType: "verify"`, amount 0;
+   `api.confirm_card` checks Helcim's signed answer, then `on_saved(docname, {reference, brand, last_four, expires_on})`.
+2. `charge_card(...)` → `paid`, `declined` or `unknown`. Helcim drops an idempotency key after 5 minutes, so the
+   charge's reference is its Helcim invoice number and `GET /card-transactions?invoiceNumber=` comes first.
+   A charge taken is kept as an Integration Request (service `Helcim Card Charge`, `request_id` the transaction), so
+   the webhook knows it.
+3. `forget_card`: the customer's card deleted.
+
+UNVERIFIED until the test-account run: the `verify` answer's fields, how a refused card is worded, and that a purchase
+makes the invoice with the number given. Check save, charge, decline, expire, forget, refund, a repeated reference.
+
 ## Rules
 
 - Secrets only in `Helcim Settings` Password fields, written by the pipeline from OpenBao.
