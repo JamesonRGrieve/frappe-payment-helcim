@@ -5,7 +5,7 @@ manager-only refund. Settling follows frappe/payments (MIT; see NOTICE): run the
 guests (e.g. a customer paying an emailed invoice link), so an unpaid request is recorded here."""
 
 import json
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import frappe
 from frappe import _
@@ -14,8 +14,15 @@ from payment_helcim import helcim_client
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import GATEWAY_PREFIX, SERVICE_NAME
 
 if TYPE_CHECKING:
+	from typing import Protocol
+
 	from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
 	from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import HelcimSettings
+
+	class LogRow(Protocol):
+		reference_docname: str
+		output: str | None
+
 
 PAYABLE_STATUSES = ("Requested", "Initiated", "Partially Paid")
 SUCCESS_PAGE = "payment-success"
@@ -26,7 +33,7 @@ def payable_request(name: str) -> tuple[PaymentRequest, HelcimSettings]:
 	"""The submitted, unpaid Payment Request ``name`` and its Helcim Settings, or a 404/validation error."""
 	if not frappe.db.exists("Payment Request", name):
 		raise frappe.DoesNotExistError
-	request: PaymentRequest = cast(Any, frappe.get_doc("Payment Request", name))
+	request: PaymentRequest = cast("PaymentRequest", frappe.get_doc("Payment Request", name))
 	gateway = request.payment_gateway or ""
 	if request.docstatus != 1 or not gateway.startswith(GATEWAY_PREFIX):
 		frappe.throw(_("This payment request cannot be paid with Helcim."))
@@ -91,7 +98,7 @@ def webhook(gateway: str) -> dict[str, bool]:
 		frappe.get_request_header("webhook-signature"),
 	):
 		raise frappe.PermissionError
-	event = cast("dict[str, Any]", json.loads(raw))
+	event = cast("dict[str, object]", json.loads(raw))
 	frappe.db.set_value(
 		"Helcim Settings",
 		str(settings.name),
@@ -101,8 +108,8 @@ def webhook(gateway: str) -> dict[str, bool]:
 	if event.get("type") != "cardTransaction" or not event.get("id"):
 		return {"ok": True}
 	transaction_id = str(event["id"])
-	logs = cast(
-		"list[dict[str, Any]]",
+	logs: list[LogRow] = cast(
+		"list[LogRow]",
 		frappe.get_all(
 			"Integration Request",
 			filters={"integration_request_service": SERVICE_NAME, "status": "Completed"},

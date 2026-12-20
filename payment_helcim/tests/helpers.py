@@ -25,7 +25,7 @@ def ensure_settings(name: str, **fields: str) -> HelcimSettings:
 	return cast("HelcimSettings", frappe.get_doc("Helcim Settings", name))
 
 
-def page_context(test: TestCase, page: ModuleType, **form: str) -> frappe._dict:
+def page_context(test: TestCase, page: ModuleType, **form: str) -> frappe._dict[str, object]:
 	"""``page.get_context`` for a request with query ``form``; the request's form, response and redirect are put
 	back afterwards."""
 	saved = frappe.local.form_dict, frappe.local.response, frappe.local.flags.redirect_location
