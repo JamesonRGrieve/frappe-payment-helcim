@@ -146,7 +146,7 @@ def pending(request_name: str, key: str) -> tuple[IntegrationRequest, CardData, 
 
 
 def sessions(log: IntegrationRequest) -> int:
-	return int(cast("dict[str, int]", frappe.parse_json(log.output or "{}")).get("sessions") or 0)
+	return int(cast("dict[str, int]", frappe.parse_json(log.output or "{}") or {}).get("sessions") or 0)
 
 
 def session(request_name: str, key: str) -> str | None:
