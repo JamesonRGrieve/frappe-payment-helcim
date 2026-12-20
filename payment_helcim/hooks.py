@@ -10,7 +10,7 @@ app_license = "AGPL-3.0-or-later"
 app_version: str = _version
 
 # payments: Payment Gateway doctype and the payment-success/-failed pages; erpnext: Payment Request.
-# bench reads the assignment as text and needs `required_apps = [`, so the type is declared on its own line.
+# The type is declared apart from the list: bench reads the list as text and can't past an annotation.
 required_apps: list[str]
 required_apps = ["frappe", "payments", "erpnext"]
 
