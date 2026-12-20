@@ -6,7 +6,7 @@ settled where the reference's hook leaves the request unpaid, Helcim's signed we
 the card-transaction lookup, and the checkout page."""
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 from unittest import mock
 
 import frappe
@@ -230,12 +230,15 @@ class TestCheckout(ERPNextTestSuite):
 			}
 		).insert(ignore_permissions=True)
 
-	def webhook(self, event: dict[str, Any], signed: bool = True) -> dict[str, bool]:
+	def webhook(self, event: dict[str, object], signed: bool = True) -> dict[str, bool]:
 		helpers.webhook_request(self, json.dumps(event), VERIFIER if signed else None)
 		return api.webhook(GATEWAY)
 
-	def last_webhook(self) -> tuple[Any, Any]:
-		return frappe.db.get_value("Helcim Settings", GATEWAY, ["last_webhook_received", "last_webhook_type"])
+	def last_webhook(self) -> tuple[object, object]:
+		return cast(
+			"tuple[object, object]",
+			frappe.db.get_value("Helcim Settings", GATEWAY, ["last_webhook_received", "last_webhook_type"]),
+		)
 
 	def test_the_webhook_refuses_a_bad_signature(self) -> None:
 		frappe.db.set_value(

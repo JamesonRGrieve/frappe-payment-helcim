@@ -6,7 +6,7 @@
 a HelcimPay.js session, Helcim's modal takes the card, and ``confirm`` verifies the signed response
 against the Payment Request's own amount before settling it."""
 
-from typing import TYPE_CHECKING, Any, Unpack
+from typing import TYPE_CHECKING, Any, Unpack, cast
 from urllib.parse import urlencode
 
 import frappe
@@ -108,7 +108,7 @@ class HelcimSettings(Document):
 		session = helcim_client.initialize(
 			self.get_password("api_token"), payment_request.grand_total, payment_request.currency
 		)
-		token = session["checkoutToken"]
+		token = cast("str", session["checkoutToken"])
 		frappe.cache.set_value(
 			SESSION_CACHE_PREFIX + token,
 			{"payment_request": payment_request.name, "secret": session["secretToken"]},

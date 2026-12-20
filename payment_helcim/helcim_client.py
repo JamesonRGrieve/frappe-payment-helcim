@@ -7,8 +7,9 @@ import base64
 import hashlib
 import hmac
 import json
+from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Protocol
+from typing import Protocol, cast
 
 import requests
 
@@ -23,7 +24,7 @@ PREAUTH = "preauth"
 HOLD_DAYS = 6
 
 # A decoded Helcim JSON object.
-type Json = dict[str, Any]
+type Json = dict[str, object]
 # An amount as ERPNext hands it over (a Currency field's float, a Decimal, or text).
 type Amount = Decimal | float | int | str
 
@@ -53,7 +54,7 @@ def initialize_body(amount: Amount, currency: str, payment_type: str = PURCHASE)
 	return {"paymentType": payment_type, "amount": money(amount), "currency": currency.upper()}
 
 
-def response_hash(data: Json, secret_token: str) -> str:
+def response_hash(data: Mapping[str, object], secret_token: str) -> str:
 	"""Helcim's HelcimPay.js response hash: sha256(compact JSON of the transaction data + secretToken),
 	non-ASCII escaped as \\uXXXX (devdocs.helcim.com "Validate a HelcimPay.js Payment", Python example)."""
 	encoded = json.dumps(data, separators=(",", ":"), ensure_ascii=True)
@@ -107,7 +108,7 @@ class Response(Protocol):
 	status_code: int
 	content: bytes
 
-	def json(self) -> Any: ...
+	def json(self) -> object: ...
 
 
 class Transport(Protocol):
@@ -136,7 +137,7 @@ def _request(
 	if idempotency:
 		headers["idempotency-key"] = idempotency
 	response = transport(method, API_BASE + path, json=body, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
-	data: Json = response.json() if response.content else {}
+	data: Json = cast("Json", response.json()) if response.content else {}
 	if response.status_code >= 400 or data.get("errors"):
 		raise HelcimError(f"Helcim {path} failed with HTTP {response.status_code}", data)
 	return data

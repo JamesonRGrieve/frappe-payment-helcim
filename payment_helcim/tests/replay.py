@@ -5,36 +5,38 @@ request no exchange expects. Shape from frappe-payment-square's tests/replay.py.
 
 import json
 from pathlib import Path
-from typing import Any, Self
+from typing import Self, cast
 
 from payment_helcim import helcim_client
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-def load(name: str) -> dict[str, Any]:
+def load(name: str) -> dict[str, object]:
 	return json.loads((FIXTURES / f"{name}.json").read_text())
 
 
 class Response:
-	def __init__(self, status: int, body: Any) -> None:
+	def __init__(self, status: int, body: object) -> None:
 		self.status_code = status
 		self._body = body
 		self.content = json.dumps(body).encode() if body is not None else b""
 
-	def json(self) -> Any:
+	def json(self) -> object:
 		return self._body
 
 
 class Replay:
 	"""A transport (``requests.request``'s signature) serving recorded exchanges, each at most once."""
 
-	def __init__(self, *exchanges: dict[str, Any]) -> None:
+	def __init__(self, *exchanges: dict[str, object]) -> None:
 		self.pending = [dict(e) for e in exchanges]
 
 	@classmethod
 	def of(cls, *fixture_names: str) -> Self:
-		return cls(*(e for name in fixture_names for e in load(name)["exchanges"]))
+		return cls(
+			*(e for name in fixture_names for e in cast("list[dict[str, object]]", load(name)["exchanges"]))
+		)
 
 	def __call__(
 		self,
@@ -52,7 +54,7 @@ class Replay:
 		for index, exchange in enumerate(self.pending):
 			if (exchange["method"], exchange["path"], exchange["request"]) == tuple(call.values()):
 				del self.pending[index]
-				return Response(exchange.get("status", 200), exchange["response"])
+				return Response(cast("int", exchange.get("status", 200)), exchange["response"])
 		raise AssertionError(f"Unexpected Helcim call: {call}")
 
 	def assert_done(self) -> None:

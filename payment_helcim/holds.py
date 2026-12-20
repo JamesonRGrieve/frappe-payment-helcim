@@ -77,7 +77,7 @@ def session(request_name: str, user: str) -> str:
 	started = helcim_client.initialize(
 		settings.get_password("api_token"), flt(data["amount"]), data["currency"], helcim_client.PREAUTH
 	)
-	token = started["checkoutToken"]
+	token = cast("str", started["checkoutToken"])
 	frappe.cache.set_value(
 		SESSION_CACHE_PREFIX + token,
 		{"hold_request": log.name, "secret": started["secretToken"]},
