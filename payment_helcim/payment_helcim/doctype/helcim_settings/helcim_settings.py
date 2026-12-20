@@ -53,8 +53,8 @@ def unwrap_event(
 ) -> tuple[helcim_client.Transaction | None, object]:
 	"""The (transaction data, hash) pair inside a HelcimPay.js SUCCESS eventMessage, which arrives as a
 	JSON string or object shaped {"data": {...}, "hash": "..."}, possibly nested one level as
-	{"data": {"data": {...}, "hash": "..."}}. The data is only trusted once ``is_valid_response`` has checked
-	it is an object."""
+	{"data": {"data": {...}, "hash": "..."}}. Data that isn't an object is None, so a malformed response is
+	refused like any other mismatch."""
 	message: object = frappe.parse_json(event_message) if isinstance(event_message, str) else event_message
 	if not isinstance(message, dict):
 		return None, None
@@ -64,8 +64,9 @@ def unwrap_event(
 		nested = cast("dict[str, object]", inner)
 		if "hash" in nested and isinstance(nested.get("data"), dict):
 			envelope = nested
-	data: helcim_client.Transaction | None = cast("helcim_client.Transaction | None", envelope.get("data"))
-	return data, envelope.get("hash")
+	data = envelope.get("data")
+	transaction = cast("helcim_client.Transaction", data) if isinstance(data, dict) else None
+	return transaction, envelope.get("hash")
 
 
 class HelcimSettings(Document):
