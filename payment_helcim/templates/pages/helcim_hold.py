@@ -17,7 +17,7 @@ def get_context(context: frappe._dict[str, object]) -> None:
 			f"/login?redirect-to=/helcim_hold?request={frappe.form_dict.request}"
 		)
 		raise frappe.Redirect
-	log, data, _settings = holds.pending(frappe.form_dict.get("request"), frappe.session.user)
+	log, data, _settings = holds.pending(frappe.form_dict.get("request") or "", frappe.session.user)
 	context.request = log.name
 	context.waiting = log.status == "Queued"
 	context.title = data.get("title") or _("Authorise your card")
