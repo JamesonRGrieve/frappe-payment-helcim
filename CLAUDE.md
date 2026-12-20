@@ -49,6 +49,24 @@ The contract every Zephyrex gateway implements (`payment_helcim/cards.py`; App M
 UNVERIFIED until the test-account run: the `verify` answer's fields, how a refused card is worded, and that a purchase
 makes the invoice with the number given. Check save, charge, decline, expire, forget, refund, a repeated reference.
 
+## Card terminals
+
+The contract every Zephyrex gateway implements on its settings (`payment_helcim/terminals.py`; App Map, Zephyrex SOP page
+37680): `start_terminal_payment`, `start_terminal_refund`, `check_terminal_payment`, `cancel_terminal_payment`,
+`refund_charge`. One `charge_reference` never runs twice; after `unknown`, ask again with the same one.
+
+- `till.py` is the till behind it, the same file in every gateway but for its imports and names: each request is an
+  Integration Request (service `Helcim Terminal`), committed before Helcim is asked. `public/js/till.js` is the button on
+  POS and Sales Invoices, `public/js/pos_till.js` the one on ERPNext's point of sale. Change one gateway's and change all.
+- A `Helcim Terminal` row with a POS Profile makes the terminal's approval mandatory at that till.
+- Helcim only accepts a request. A payment is then found by its invoice number, a debit refund as a new refund of the same
+  card and amount. The webhook's `terminalCancel` tells a cancellation; Helcim has no way to cancel from here.
+- Credit cards are refunded without the card. In an open batch Helcim refuses, so a whole payment is reversed.
+
+UNVERIFIED until it runs on a real terminal: a payment, a decline, a cancel on the terminal (and what
+`terminalCancel` holds for a refund), an Interac payment and refund, a same-day refund, whether Helcim answers 400 for
+a refund in an open batch, and a lost connection.
+
 ## Rules
 
 - Secrets only in `Helcim Settings` Password fields, written by the pipeline from OpenBao.
