@@ -193,6 +193,7 @@ class TestCheckout(ERPNextTestSuite):
 			success(amount="0.01"),
 			success(currency="CAD"),
 			success(secret="another-secret"),
+			json.dumps({"data": "not an object", "hash": "0"}),
 		):
 			self.started()
 			result = api.confirm_payment(self.request_name, TOKEN, wrong)
