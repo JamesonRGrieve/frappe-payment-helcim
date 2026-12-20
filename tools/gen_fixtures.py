@@ -307,6 +307,182 @@ def read(name: str) -> str:
 	return (OUT / name).read_text()
 
 
+# Card terminals: requests put on a device, and how they ended, read from the card transactions.
+SALE, DEVICE, SINCE = "till-1", "F44Y", "2026-12-19"
+
+
+def on_device(kind: str, body: Json) -> Json:
+	return {
+		"method": "POST",
+		"path": f"/devices/{DEVICE}/payment/{kind}",
+		"request": body,
+		"status": 202,
+		"response": None,
+	}
+
+
+def sales(*transactions: Json) -> Json:
+	return get(f"/card-transactions?invoiceNumber={SALE}", list(transactions))
+
+
+def sale(transaction_id: int, status: str, card: str = "VI") -> Json:
+	found = transaction(transaction_id, "purchase", 42.0, "CAD", status)
+	return {**found, "invoiceNumber": SALE, "cardType": card}
+
+
+def refunded(transaction_id: int, amount: float = 42.0, status: str = "APPROVED") -> Json:
+	return {**transaction(transaction_id, "refund", amount, "CAD", status), "cardType": "DB"}
+
+
+def since(*transactions: Json) -> Json:
+	return get(f"/card-transactions?dateFrom={SINCE}&limit=1000", list(transactions))
+
+
+def original(card: str) -> Json:
+	return get("/card-transactions/601", sale(601, "APPROVED", card))
+
+
+def refund_request(response: Json, amount: float = 42.0) -> Json:
+	return {
+		"method": "POST",
+		"path": "/payment/refund",
+		"request": {"originalTransactionId": 601, "amount": amount, "ipAddress": SERVER_IP},
+		"response": response,
+	}
+
+
+def reversal(response: Json) -> Json:
+	return {
+		"method": "POST",
+		"path": "/payment/reverse",
+		"request": {"cardTransactionId": 601, "ipAddress": SERVER_IP},
+		"response": response,
+	}
+
+
+SEND_SALE = on_device("purchase", {"currency": "CAD", "transactionAmount": 42.0, "invoiceNumber": SALE})
+SEND_REFUND = on_device("refund", {"transactionAmount": 42.0, "originalTransactionId": 601})
+TERMINAL_FIXTURES: tuple[tuple[str, str, str, list[Json]], ...] = (
+	("terminal_sent", "An amount goes to a terminal.", "startpurchase", [SEND_SALE]),
+	(
+		"terminal_not_listening",
+		"The terminal is off.",
+		"startpurchase",
+		[failed(SEND_SALE, 409, "Device Not Listening")],
+	),
+	(
+		"terminal_unsettled",
+		"Helcim fails while taking the request.",
+		"startpurchase",
+		[failed(SEND_SALE, 500, "Internal error")],
+	),
+	("terminal_waiting", "No transaction yet.", "getcardtransactions", [sales()]),
+	(
+		"terminal_paid",
+		"The customer paid with Interac.",
+		"getcardtransactions",
+		[sales(sale(601, "APPROVED", "DB"))],
+	),
+	(
+		"terminal_declined",
+		"The card was declined.",
+		"getcardtransactions",
+		[sales(sale(601, "DECLINED"))],
+	),
+	(
+		"terminal_check_unsettled",
+		"Helcim fails while asked.",
+		"getcardtransactions",
+		[failed(sales(), 500, "Internal error")],
+	),
+	(
+		"terminal_check_refused",
+		"Helcim refuses the token.",
+		"getcardtransactions",
+		[failed(sales(), 403, "Unauthorized")],
+	),
+	(
+		"terminal_refund_sent",
+		"A debit refund goes to the terminal.",
+		"startrefund",
+		[original("DB"), since(refunded(602)), SEND_REFUND],
+	),
+	(
+		"terminal_refund_waiting",
+		"Only older, other and smaller refunds are there.",
+		"getcardtransactions",
+		[since(refunded(602), refunded(603, 10.0), sale(604, "APPROVED"))],
+	),
+	(
+		"terminal_refund_paid",
+		"The new refund is there, after a declined try.",
+		"getcardtransactions",
+		[since(refunded(602), refunded(605, status="DECLINED"), refunded(606))],
+	),
+	(
+		"terminal_refund_unsettled",
+		"Helcim fails while asked about the payment.",
+		"getcardtransaction",
+		[failed(original("DB"), 500, "Internal error")],
+	),
+	(
+		"terminal_refund_refused",
+		"Helcim refuses the token.",
+		"getcardtransaction",
+		[failed(original("DB"), 403, "Unauthorized")],
+	),
+	(
+		"charge_refunded",
+		"A credit card is refunded without the card.",
+		"refund",
+		[original("VI"), since(), refund_request(refunded(606))],
+	),
+	(
+		"charge_refund_declined",
+		"The refund is declined.",
+		"refund",
+		[original("VI"), since(), refund_request(refunded(606, status="DECLINED"))],
+	),
+	(
+		"charge_reversed",
+		"A payment of the same day can't be refunded, so it is reversed.",
+		"reverse",
+		[
+			original("VI"),
+			since(),
+			failed(refund_request({}), 400, "Card batch is open"),
+			reversal({**transaction(607, "reverse", 42.0, "CAD"), "cardType": "VI"}),
+		],
+	),
+	(
+		"charge_part_refund_refused",
+		"Part of a payment of the same day can be neither refunded nor reversed.",
+		"refund",
+		[original("VI"), since(), failed(refund_request({}, 10.0), 400, "Card batch is open")],
+	),
+	(
+		"charge_refund_unsettled",
+		"Helcim fails while refunding.",
+		"refund",
+		[original("VI"), since(), failed(refund_request({}), 500, "Internal error")],
+	),
+	(
+		"charge_refund_found",
+		"Asked again, the refund is there.",
+		"getcardtransactions",
+		[original("VI"), since(refunded(606))],
+	),
+	(
+		"charge_refund_unauthorized",
+		"Helcim refuses the token.",
+		"getcardtransaction",
+		[failed(original("VI"), 403, "Unauthorized")],
+	),
+)
+for fixture_name, summary, reference_page, recorded in TERMINAL_FIXTURES:
+	write(fixture_name, summary, reference_page, recorded)
+
+
 def main(argv: list[str]) -> int:
 	if "--check" in argv:
 		stale = check()

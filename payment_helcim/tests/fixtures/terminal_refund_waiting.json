@@ -1,0 +1,73 @@
+{
+ "description": "Only older, other and smaller refunds are there.",
+ "source": "tools/helcim_api/getcardtransactions.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/card-transactions?dateFrom=2026-12-19&limit=1000",
+   "request": null,
+   "response": [
+    {
+     "transactionId": 602,
+     "cardBatchId": 3101,
+     "dateCreated": "2026-12-09 12:00:00",
+     "status": "APPROVED",
+     "user": "Helcim System",
+     "type": "refund",
+     "amount": 42.0,
+     "currency": "CAD",
+     "avsResponse": "X",
+     "cvvResponse": "M",
+     "cardType": "DB",
+     "approvalCode": "T5E3ST",
+     "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+     "cardNumber": "4242424242",
+     "cardHolderName": "Test Buyer",
+     "customerCode": "CST1000",
+     "invoiceNumber": "",
+     "warning": ""
+    },
+    {
+     "transactionId": 603,
+     "cardBatchId": 3101,
+     "dateCreated": "2026-12-09 12:00:00",
+     "status": "APPROVED",
+     "user": "Helcim System",
+     "type": "refund",
+     "amount": 10.0,
+     "currency": "CAD",
+     "avsResponse": "X",
+     "cvvResponse": "M",
+     "cardType": "DB",
+     "approvalCode": "T5E3ST",
+     "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+     "cardNumber": "4242424242",
+     "cardHolderName": "Test Buyer",
+     "customerCode": "CST1000",
+     "invoiceNumber": "",
+     "warning": ""
+    },
+    {
+     "transactionId": 604,
+     "cardBatchId": 3101,
+     "dateCreated": "2026-12-09 12:00:00",
+     "status": "APPROVED",
+     "user": "Helcim System",
+     "type": "purchase",
+     "amount": 42.0,
+     "currency": "CAD",
+     "avsResponse": "X",
+     "cvvResponse": "M",
+     "cardType": "VI",
+     "approvalCode": "T5E3ST",
+     "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+     "cardNumber": "4242424242",
+     "cardHolderName": "Test Buyer",
+     "customerCode": "CST1000",
+     "invoiceNumber": "till-1",
+     "warning": ""
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+{
+ "description": "No transaction yet.",
+ "source": "tools/helcim_api/getcardtransactions.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/card-transactions?invoiceNumber=till-1",
+   "request": null,
+   "response": []
+  }
+ ]
+}

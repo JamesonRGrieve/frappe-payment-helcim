@@ -12,6 +12,8 @@
   "webhook_section",
   "webhook_url",
   "webhook_verifier_token",
+  "terminals_section",
+  "terminals",
   "status_section",
   "connection_status",
   "connection_tested_on",
@@ -60,6 +62,18 @@
    "label": "Webhook Verifier Token"
   },
   {
+   "fieldname": "terminals_section",
+   "fieldtype": "Section Break",
+   "label": "Card Terminals"
+  },
+  {
+   "fieldname": "terminals",
+   "fieldtype": "Table",
+   "label": "Terminals",
+   "options": "Helcim Terminal",
+   "description": "Each Helcim terminal paired with this account. At the till, an amount entered beside its mode of payment can be sent to it."
+  },
+  {
    "fieldname": "status_section",
    "fieldtype": "Section Break",
    "label": "Status"
@@ -101,7 +115,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-20 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payment Helcim",
  "name": "Helcim Settings",

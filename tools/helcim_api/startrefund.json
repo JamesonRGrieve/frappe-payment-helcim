@@ -1,0 +1,144 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "description": "This API covers publicly accessible merchant actions",
+  "version": "2.2.0",
+  "title": "The Helcim API"
+ },
+ "servers": [
+  {
+   "url": "https://api.helcim.com/v2"
+  },
+  {
+   "url": "https://api.helcim.test/v2"
+  }
+ ],
+ "paths": {
+  "/devices/{code}/payment/refund": {
+   "post": {
+    "tags": [
+     "Device"
+    ],
+    "summary": "Start A Refund",
+    "operationId": "start-refund",
+    "description": "This operation requires the provided API key to have Processing permission set to 'Admin'.\n",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "description": "Four Digit Alphanumeric Code.",
+      "schema": {
+       "type": "string",
+       "maxLength": 4
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RefundRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted"
+     },
+     "403": {
+      "description": "Unauthorized",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Device Not Found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Device Not Listening",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedResponse"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Internal server error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "ApiAccessAuth": []
+     }
+    ]
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "ApiAccessAuth": {
+    "description": "API Token with required permissions",
+    "type": "apiKey",
+    "in": "header",
+    "name": "api-token"
+   }
+  },
+  "schemas": {
+   "FailedResponse": {
+    "type": "object",
+    "properties": {
+     "errors": {
+      "type": "array",
+      "description": "List of errors",
+      "items": {
+       "type": "string",
+       "example": "An error occurred"
+      }
+     }
+    }
+   },
+   "RefundRequest": {
+    "title": "RefundRequest",
+    "type": "object",
+    "required": [
+     "transactionAmount",
+     "originalTransactionId"
+    ],
+    "properties": {
+     "transactionAmount": {
+      "type": "number",
+      "example": 100.99,
+      "description": "The amount to be refunded in the currency on the original transaction.\n"
+     },
+     "originalTransactionId": {
+      "type": "integer",
+      "example": 1234567890,
+      "description": "The identifier of the original transaction to refund.\nThis identifier must correspond to the transaction Id of the original transaction to be refunded.\n"
+     }
+    }
+   }
+  }
+ }
+}

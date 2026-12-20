@@ -16,3 +16,20 @@ required_apps = ["frappe", "payments", "erpnext"]
 
 # Saving a doctype in developer mode writes its fields' types into the controller (TYPE_CHECKING block).
 export_python_type_annotations = True
+
+# Cards at the till: an amount beside a terminal's mode of payment is sent to the terminal (payment_helcim.till).
+doctype_js: dict[str, str] = {
+	"Sales Invoice": "public/js/till.js",
+	"POS Invoice": "public/js/till.js",
+}
+page_js: dict[str, list[str]] = {"point-of-sale": ["public/js/till.js", "public/js/pos_till.js"]}
+doc_events: dict[str, dict[str, str]] = {
+	"Sales Invoice": {
+		"before_submit": "payment_helcim.till.check_invoice",
+		"on_trash": "payment_helcim.till.check_deletion",
+	},
+	"POS Invoice": {
+		"before_submit": "payment_helcim.till.check_invoice",
+		"on_trash": "payment_helcim.till.check_deletion",
+	},
+}

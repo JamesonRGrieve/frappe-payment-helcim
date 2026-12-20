@@ -1,0 +1,21 @@
+{
+ "description": "Helcim fails while taking the request.",
+ "source": "tools/helcim_api/startpurchase.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/devices/F44Y/payment/purchase",
+   "request": {
+    "currency": "CAD",
+    "transactionAmount": 42.0,
+    "invoiceNumber": "till-1"
+   },
+   "status": 500,
+   "response": {
+    "errors": [
+     "Internal error"
+    ]
+   }
+  }
+ ]
+}

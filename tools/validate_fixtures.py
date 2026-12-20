@@ -46,6 +46,8 @@ PAGES = (
 	"getcustomers",
 	"getcustomercards",
 	"deletecustomercard",
+	"startpurchase",
+	"startrefund",
 )
 JSON_BLOCK = re.compile(r"```json\n(.*?)\n```", re.S)
 FETCH_TIMEOUT_SECONDS = 60
@@ -136,7 +138,7 @@ def check_exchange(specs: list[ApiSpec], where: str, exchange: dict[str, object]
 		request_schema: Schema = cast("Schema", schema)
 		errors += [f"{where} request: {e}" for e in validator.validate(request, request_schema)]
 	response_schema = spec.response_schema(method, path, status)
-	if status == HTTPStatus.NO_CONTENT and exchange["response"] is None:
+	if status in (HTTPStatus.ACCEPTED, HTTPStatus.NO_CONTENT) and exchange["response"] is None:
 		pass
 	elif response_schema is None:
 		errors.append(f"{where}: {method} {path} documents no JSON response for {status}")

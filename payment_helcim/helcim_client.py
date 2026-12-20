@@ -290,6 +290,28 @@ def refund(api_token: str, transaction_id: int | str, amount: Amount, ip_address
 	)
 
 
+def refund_once(
+	api_token: str, transaction_id: int | str, amount: Amount, ip_address: str, refund_reference: str
+) -> Json:
+	"""A refund known by ``refund_reference``, so two equal part refunds of a payment stay two."""
+	return _request(
+		"POST",
+		api_token,
+		"/payment/refund",
+		refund_body(transaction_id, amount, ip_address),
+		idempotency=idempotency_key("refund once", refund_reference),
+	)
+
+
+def start_on_device(api_token: str, device: str, kind: str, body: Json) -> None:
+	"""Puts a ``purchase`` or ``refund`` on a terminal: accepted (202) says nothing about how it ends."""
+	_request("POST", api_token, f"/devices/{device}/payment/{kind}", body)
+
+
+def transactions_since(api_token: str, day: str) -> list[Json]:
+	return _list(api_token, "/card-transactions", dateFrom=day, limit="1000")
+
+
 def initialize_card(api_token: str, currency: str, name: str) -> Json:
 	"""Start a HelcimPay.js session that keeps a card → {"checkoutToken", "secretToken"}."""
 	return _request("POST", api_token, "/helcim-pay/initialize", verify_body(currency, name))

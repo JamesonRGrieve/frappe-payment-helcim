@@ -1,0 +1,33 @@
+{
+ "description": "The card was declined.",
+ "source": "tools/helcim_api/getcardtransactions.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/card-transactions?invoiceNumber=till-1",
+   "request": null,
+   "response": [
+    {
+     "transactionId": 601,
+     "cardBatchId": 3101,
+     "dateCreated": "2026-12-09 12:00:00",
+     "status": "DECLINED",
+     "user": "Helcim System",
+     "type": "purchase",
+     "amount": 42.0,
+     "currency": "CAD",
+     "avsResponse": "X",
+     "cvvResponse": "M",
+     "cardType": "VI",
+     "approvalCode": "T5E3ST",
+     "cardToken": "27f2a0a5c2d0e3a1b6a8e9",
+     "cardNumber": "4242424242",
+     "cardHolderName": "Test Buyer",
+     "customerCode": "CST1000",
+     "invoiceNumber": "till-1",
+     "warning": ""
+    }
+   ]
+  }
+ ]
+}

@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 	from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
 	from payment_helcim.cards import CardCharge, CardRequest
 	from payment_helcim.holds import HoldRequest
+	from payment_helcim.terminals import CardRefund, TerminalPayment, TerminalRequest
 
 GATEWAY_PREFIX = "Helcim-"
 SERVICE_NAME = "Helcim"
@@ -78,6 +79,7 @@ class HelcimSettings(Document):
 
 	if TYPE_CHECKING:
 		from frappe.types import DF
+		from payment_helcim.payment_helcim.doctype.helcim_terminal.helcim_terminal import HelcimTerminal
 
 		api_token: DF.Password
 		connection_status: DF.Data | None
@@ -85,6 +87,7 @@ class HelcimSettings(Document):
 		gateway_name: DF.Data
 		last_webhook_received: DF.Datetime | None
 		last_webhook_type: DF.Data | None
+		terminals: DF.Table[HelcimTerminal]
 		webhook_verifier_token: DF.Password | None
 	# end: auto-generated types
 
@@ -240,6 +243,43 @@ class HelcimSettings(Document):
 		from payment_helcim import cards
 
 		cards.forget(self, card_reference)
+
+	# The card terminal contract every Zephyrex gateway implements; see payment_helcim.terminals.
+	def start_terminal_payment(self, **request: Unpack[TerminalRequest]) -> TerminalPayment:
+		from payment_helcim import terminals
+
+		self.validate_transaction_currency(request["currency"])
+		return terminals.start_payment(self, **request)
+
+	def start_terminal_refund(
+		self, payment_reference: str, **request: Unpack[TerminalRequest]
+	) -> TerminalPayment:
+		from payment_helcim import terminals
+
+		self.validate_transaction_currency(request["currency"])
+		return terminals.start_refund(self, payment_reference, **request)
+
+	def check_terminal_payment(self, terminal_reference: str) -> TerminalPayment:
+		from payment_helcim import terminals
+
+		return terminals.check(self, terminal_reference)
+
+	def cancel_terminal_payment(self, terminal_reference: str) -> TerminalPayment:
+		from payment_helcim import terminals
+
+		return terminals.cancel(self, terminal_reference)
+
+	def refund_charge(
+		self,
+		payment_reference: str,
+		amount: helcim_client.Amount,
+		currency: str,
+		refund_reference: str,
+		reason: str = "",
+	) -> CardRefund:
+		from payment_helcim import terminals
+
+		return terminals.refund_charge(self, payment_reference, amount, currency, refund_reference, reason)
 
 	def refund(
 		self, transaction_id: int | str, amount: helcim_client.Amount, ip_address: str

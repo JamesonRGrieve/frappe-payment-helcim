@@ -11,7 +11,7 @@ import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime
-from payment_helcim import cards, helcim_client
+from payment_helcim import cards, helcim_client, terminals
 from payment_helcim.payment_helcim.doctype.helcim_settings.helcim_settings import GATEWAY_PREFIX, SERVICE_NAME
 
 if TYPE_CHECKING:
@@ -112,6 +112,8 @@ def webhook(gateway: str) -> dict[str, bool]:
 		{"last_webhook_received": now_datetime(), "last_webhook_type": str(event.get("type") or "")},
 		update_modified=False,
 	)
+	if event.get("type") == "terminalCancel":
+		terminals.keep_cancellation(cast("dict[str, object]", event.get("data") or {}))
 	if event.get("type") != "cardTransaction" or not event.get("id"):
 		return {"ok": True}
 	transaction_id = str(event["id"])
@@ -133,6 +135,8 @@ def webhook(gateway: str) -> dict[str, bool]:
 				settle(frappe.get_doc("Payment Request", log.reference_docname))
 				frappe.db.commit()
 			return {"ok": True}
+	if terminals.was_sent_here(settings, transaction_id):
+		return {"ok": True}
 	frappe.log_error(
 		title="Unmatched Helcim transaction",
 		message=f"Helcim card transaction {transaction_id} has no confirmed checkout here",

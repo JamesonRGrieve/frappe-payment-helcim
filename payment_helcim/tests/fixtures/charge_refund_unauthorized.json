@@ -1,0 +1,17 @@
+{
+ "description": "Helcim refuses the token.",
+ "source": "tools/helcim_api/getcardtransaction.json, pinned in tools/helcim_api/pins.json",
+ "exchanges": [
+  {
+   "method": "GET",
+   "path": "/card-transactions/601",
+   "request": null,
+   "response": {
+    "errors": [
+     "Unauthorized"
+    ]
+   },
+   "status": 403
+  }
+ ]
+}

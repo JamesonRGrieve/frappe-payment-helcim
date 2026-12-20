@@ -64,5 +64,17 @@
   "page_sha256": "64db5bf5bc685df9120f459611488f92f7764bedc6bcacc2908d95637ed94466",
   "definition_sha256": "5596ae06725549e24f9c12d70c14b6abc284d927cbe3809f8c76814d1285b9de",
   "checked": "2026-12-20"
+ },
+ "startpurchase": {
+  "url": "https://devdocs.helcim.com/reference/startpurchase.md",
+  "page_sha256": "f62638d248767031f2b425ffb44200cc6b02891f4a89d512be09115c12757fe4",
+  "definition_sha256": "e926fcd4305859c25c6a996729934d3478cd6994fb4d3acd19e6a9aac1823ee5",
+  "checked": "2026-12-20"
+ },
+ "startrefund": {
+  "url": "https://devdocs.helcim.com/reference/startrefund.md",
+  "page_sha256": "afac2fb10a3ee6b90e53f99923e0714409e54aa7233772c0264a309f9cc0d873",
+  "definition_sha256": "30dee90a25eaedbe5fed5328798c5dac7a5c77770aebeb597d501d2844e405f9",
+  "checked": "2026-12-20"
  }
 }
