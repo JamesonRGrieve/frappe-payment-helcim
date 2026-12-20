@@ -7,7 +7,7 @@
 	"js_type_coverage": 100.0,
 	"js_lint": 0,
 	"suppressions": 0,
-	"python_explicit_any": 1,
+	"python_explicit_any": 0,
 	"todo_unlinked": 0,
 	"dry_todo": 0,
 	"doctype_test_gaps": 0,
