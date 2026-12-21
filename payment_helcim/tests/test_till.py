@@ -123,6 +123,8 @@ class TestTill(ERPNextTestSuite):
 				"parent": GATEWAY,
 				"parenttype": till.SETTINGS,
 				"parentfield": "terminals",
+				# Next in the list: a row saved alone has no place, and the till lists terminals in order.
+				"idx": frappe.db.count(till.TERMINAL, {"parent": GATEWAY}) + 1,
 				"terminal_name": name,
 				"device": f"DEVICE-{name}",
 				"mode_of_payment": MODE,
